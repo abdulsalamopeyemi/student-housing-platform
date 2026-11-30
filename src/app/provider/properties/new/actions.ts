@@ -1,10 +1,16 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+
 import { redirect } from "next/navigation";
 
-import { getCurrentProvider } from "@/lib/data/providers";
+import type { FormActionState } from "@/components/provider/ActionStateForm";
+import { requireLandlord } from "@/lib/data/landlord-auth";
 import { supabaseAuthenticatedRest } from "@/lib/supabase/authenticated-rest";
+
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_REQUIRED_FEES = 20;
 
 function slugify(value: string) {
   return value
@@ -15,130 +21,122 @@ function slugify(value: string) {
     .slice(0, 60);
 }
 
-function errorUrl(message: string) {
-  return `/provider/properties/new?error=${encodeURIComponent(message)}`;
-}
-
-export async function createPropertyDraft(formData: FormData) {
-  const { user, provider } = await getCurrentProvider();
-
-  if (!user) {
-    redirect("/login?next=/provider/properties/new");
-  }
-
-  if (!provider) {
-    redirect("/provider/onboarding?next=/provider/properties/new");
-  }
-
-  if (provider.provider_type === "agent") {
-    redirect(
-      "/list-property?message=Agents+manage+properties+assigned+by+owners+and+cannot+create+owner+listings.",
-    );
-  }
-
+export async function createPropertyDraft(
+  _previousState: FormActionState,
+  formData: FormData,
+): Promise<FormActionState> {
+  await requireLandlord();
   const name = String(formData.get("name") ?? "").trim();
-  const universityId = String(formData.get("universityId") ?? "");
+  const universityId = String(formData.get("universityId") ?? "").trim();
   const area = String(formData.get("area") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const distanceLabel = String(formData.get("distanceLabel") ?? "").trim();
-  const roomType = String(formData.get("roomType") ?? "").trim();
-  const annualRent = Number(formData.get("annualRent"));
-  const totalCount = Number(formData.get("totalCount"));
-  const availableCount = Number(formData.get("availableCount"));
+  const roomTypeName = String(formData.get("roomTypeName") ?? "").trim();
+  const annualRentText = String(formData.get("annualRent") ?? "").trim();
+  const annualRent = Number(annualRentText);
+  const amenityIds = formData
+    .getAll("amenityIds")
+    .map((value) => String(value).trim());
+  const feeLabels = formData.getAll("feeLabel").map((value) => String(value).trim());
+  const feeAmounts = formData.getAll("feeAmount").map((value) => String(value).trim());
+  const requiredFees = feeLabels.flatMap((label, index) => {
+    const amountText = feeAmounts[index] ?? "";
+    if (!label && !amountText) return [];
+    return [{ label, amount: Number(amountText), required: true }];
+  });
 
-  if (name.length < 3) {
-    redirect(errorUrl("Enter a property name with at least 3 characters."));
+  if (name.length < 3 || name.length > 120) {
+    return { error: "Enter a hostel name between 3 and 120 characters." };
   }
 
-  if (!universityId) {
-    redirect(errorUrl("Choose the university this property serves."));
+  if (!uuidPattern.test(universityId)) {
+    return { error: "Choose the university this hostel serves." };
   }
 
-  if (area.length < 2) {
-    redirect(errorUrl("Enter the property area or neighbourhood."));
+  if (area.length < 2 || area.length > 160) {
+    return {
+      error: "Enter an area or neighbourhood between 2 and 160 characters.",
+    };
   }
 
-  if (description.length < 20) {
-    redirect(errorUrl("Add a clearer property description (at least 20 characters)."));
+  if (description.length > 4000) {
+    return { error: "Keep the property description under 4,000 characters." };
   }
 
-  if (roomType.length < 2) {
-    redirect(errorUrl("Enter the room type."));
+  if (distanceLabel.length > 160) {
+    return { error: "Keep the location note under 160 characters." };
   }
 
-  if (!Number.isFinite(annualRent) || annualRent <= 0) {
-    redirect(errorUrl("Enter a valid annual rent."));
+  if (roomTypeName.length < 2 || roomTypeName.length > 120) {
+    return { error: "Enter a room type name between 2 and 120 characters." };
   }
 
-  if (!Number.isInteger(totalCount) || totalCount < 1) {
-    redirect(errorUrl("Total rooms must be a whole number of at least 1."));
+  if (!annualRentText || !Number.isFinite(annualRent) || annualRent <= 0) {
+    return { error: "Enter a proposed annual rent greater than zero." };
   }
 
-  if (!Number.isInteger(availableCount) || availableCount < 0) {
-    redirect(errorUrl("Available rooms must be 0 or more."));
+  if (
+    feeLabels.length !== feeAmounts.length ||
+    feeLabels.some((label, index) => {
+      const amountText = feeAmounts[index]?.trim() ?? "";
+      return (
+        (label.length === 0) !== (amountText.length === 0) ||
+        label.length > 120 ||
+        (amountText.length > 0 &&
+          (!Number.isFinite(Number(amountText)) || Number(amountText) < 0))
+      );
+    }) ||
+    requiredFees.length > MAX_REQUIRED_FEES
+  ) {
+    return {
+      error:
+        "Check each required fee name and nonnegative amount. You can add up to 20 fees.",
+    };
   }
 
-  if (availableCount > totalCount) {
-    redirect(errorUrl("Available rooms cannot be greater than total rooms."));
+  if (
+    amenityIds.length > 100 ||
+    amenityIds.some((id) => !uuidPattern.test(id)) ||
+    new Set(amenityIds).size !== amenityIds.length
+  ) {
+    return { error: "Refresh the page and check the selected amenities." };
   }
 
-  const feeLabels = formData.getAll("feeLabel").map(String);
-  const feeAmounts = formData.getAll("feeAmount").map((value) => Number(value));
-
-  const fees = feeLabels
-    .map((label, index) => ({
-      label: label.trim(),
-      amount: feeAmounts[index],
-      required: true,
-    }))
-    .filter(
-      (fee) =>
-        fee.label.length > 0 &&
-        Number.isFinite(fee.amount) &&
-        fee.amount >= 0,
-    );
-
-  const amenityIds = formData.getAll("amenities").map(String);
-  const baseSlug = slugify(name) || "property";
-  const slug = `${baseSlug}-${randomUUID().slice(0, 8)}`;
-
-  let createdPropertyId = "";
+  const slug = `${slugify(name) || "hostel"}-${randomUUID().slice(0, 8)}`;
+  let propertyId: string;
 
   try {
-    const created = await supabaseAuthenticatedRest<{
-      property_id: string;
-      room_type_id: string;
-      slug: string;
-    }>("rpc/create_property_draft", {
-      method: "POST",
-      body: JSON.stringify({
-        p_university_id: universityId,
-        p_name: name,
-        p_slug: slug,
-        p_description: description,
-        p_area: area,
-        p_distance_label: distanceLabel || null,
-        p_room_type_name: roomType,
-        p_annual_rent: annualRent,
-        p_total_count: totalCount,
-        p_available_count: availableCount,
-        p_fees: fees,
-        p_amenity_ids: amenityIds,
-      }),
-    });
-
-    createdPropertyId = created.property_id;
-  } catch {
-    redirect(
-      errorUrl(
-        "We could not save this property draft. Check the information and try again.",
-      ),
+    propertyId = await supabaseAuthenticatedRest<string>(
+      "rpc/create_property_application_draft",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          p_university_id: universityId,
+          p_name: name,
+          p_slug: slug,
+          p_description: description,
+          p_area: area,
+          p_distance_label: distanceLabel || null,
+          p_room_type_name: roomTypeName,
+          p_annual_rent: annualRent,
+          p_required_fees: requiredFees,
+          p_amenity_ids: amenityIds,
+        }),
+      },
     );
+  } catch (error) {
+    console.error("Property application draft could not be saved.", error);
+    return {
+      error:
+        "The hostel and its review proposals could not be saved. Check the details and try again.",
+    };
   }
 
-  if (!createdPropertyId) {
-    redirect("/list-property?message=Property+draft+created.");
+  if (!uuidPattern.test(propertyId)) {
+    return { error: "The hostel was not saved. Please try again." };
   }
 
-  redirect(`/provider/properties/${createdPropertyId}/images`);
+  redirect(
+    `/provider/properties/${propertyId}/details?message=${encodeURIComponent("Hostel registered. Review the details, then submit them to De Crown Agency.")}`,
+  );
 }

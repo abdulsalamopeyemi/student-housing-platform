@@ -56,6 +56,60 @@ gateway or reservation behavior was implemented in this work.
 The hosted Supabase project still needs its **Site URL** and **Redirect URLs**
 updated in the dashboard. That setting cannot be changed from the repository.
 
+## 4. Landlord multi-room platform and accommodation payments
+
+- Replaced the single-room provider draft flow with repeatable room types. Each room type has its
+  own name, annual rent, capacity, total count, available count, and fee list.
+- Added a full provider editor for draft, rejected, and published listings. Content, rooms, fees,
+  and amenities can be edited live; photo upload/removal stays locked on published listings while
+  cover reordering remains available.
+- Added submit-for-review readiness validation covering ownership, description length, room count,
+  rent/capacity/availability, fees, and photos.
+- Added provider workspace analytics: portfolio room totals, availability, occupancy, listing
+  readiness, and inspection status filters.
+- Added verified platform agent assignment and removal per property, with agent-scoped workspaces.
+- Added provider settings for contact name and phone. Public provider name, verification, and
+  Paystack subaccount setup remain admin-controlled.
+- Added student accommodation payments after a completed inspection. Starting checkout requires an
+  available room and an active provider payout account; verification records the Paystack reference
+  and decrements the room type's availability once.
+- Added student payment history, resume-checkout, and verified-payment states, plus a provider
+  payments/payouts summary.
+- Updated the public marketplace to show every room type, a from-price card, per-room fee breakdowns,
+  room-type inspection selection, and a fully-occupied state.
+- Documented that the deployed schema has no reservation/tenancy/lease tables; a verified
+  `accommodation_payments` record is the current room-securing record.
+- No database migrations were added in this phase.
+
+## 5. Agency property detail review
+
+- Extended the agency review dashboard to filter submitted applications by
+  pending, approved, changes-requested, and rejected status, with paging through
+  older submissions.
+- Added review-decision history with reviewer, timestamp, and feedback, while
+  retaining the current decision and approved-photo publication retry.
+- Kept staged photographs private and served them only through the
+  authenticated agency photo route; unapproved files are not published.
+- Reused the existing property-detail submission migration and review-event
+  table. The migration remains unapplied and requires the documented isolated
+  testing and policy reconciliation before production use.
+
+## 6. Landlord submission form restoration
+
+- Restored the original grouped amenity checklist, individual checkboxes, and
+  select-all/clear-all control without changing amenity catalogue records or
+  IDs.
+- Restored room-type, proposed annual rent, and required-fee inputs as
+  agency-reviewed proposals. Landlords do not enter room counts, availability,
+  or allocation.
+- New property registration now saves its initial details, amenity selection,
+  and pricing proposals atomically into the existing detail-review workflow.
+  Draft editing and resubmission preserve the same selected amenity IDs and
+  proposals.
+- Added an additive migration for proposal fields and secure save functions;
+  it has not been applied. Agency approval continues applying selected
+  amenities to the property catalogue used by public listings.
+
 ## Validation
 
 - `npm run lint`

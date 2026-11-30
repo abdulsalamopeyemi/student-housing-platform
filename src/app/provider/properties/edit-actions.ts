@@ -1,134 +1,88 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 
-import { getCurrentProvider } from "@/lib/data/providers";
+import type { FormActionState } from "@/components/provider/ActionStateForm";
+import { requireLandlord } from "@/lib/data/landlord-auth";
 import { supabaseAuthenticatedRest } from "@/lib/supabase/authenticated-rest";
 
-function editUrl(propertyId: string, message?: string) {
-  const params = new URLSearchParams();
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-  if (message) {
-    params.set("message", message);
-  }
-
-  const suffix = params.toString() ? `?${params.toString()}` : "";
-  return `/provider/properties/${encodeURIComponent(propertyId)}/edit${suffix}`;
+function slugify(value: string) {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
 }
 
-export async function updatePropertyDraft(formData: FormData) {
-  const { user, provider } = await getCurrentProvider();
-
-  if (!user) {
-    redirect("/login?next=/list-property");
-  }
-
-  if (!provider) {
-    redirect("/provider/onboarding");
-  }
-
-  if (provider.provider_type === "agent") {
-    redirect("/list-property?message=Agents+cannot+edit+owner+listing+details.");
-  }
-
+export async function updatePropertyDraft(
+  _previousState: FormActionState,
+  formData: FormData,
+): Promise<FormActionState> {
+  const { provider } = await requireLandlord();
   const propertyId = String(formData.get("propertyId") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const universityId = String(formData.get("universityId") ?? "").trim();
   const area = String(formData.get("area") ?? "").trim();
-  const distanceLabel = String(formData.get("distanceLabel") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
-  const roomType = String(formData.get("roomType") ?? "").trim();
-  const annualRent = Number(formData.get("annualRent"));
-  const totalCount = Number(formData.get("totalCount"));
-  const availableCount = Number(formData.get("availableCount"));
+  const distanceLabel = String(formData.get("distanceLabel") ?? "").trim();
 
-  if (!propertyId) {
-    redirect("/list-property?message=Property+could+not+be+identified.");
+  if (!uuidPattern.test(propertyId)) {
+    return { error: "This property could not be identified. Refresh and try again." };
+  }
+  if (name.length < 3 || name.length > 120) {
+    return { error: "Enter a hostel name between 3 and 120 characters." };
+  }
+  if (!uuidPattern.test(universityId)) {
+    return { error: "Choose the university this hostel serves." };
+  }
+  if (area.length < 2 || area.length > 160) {
+    return { error: "Enter an area or neighbourhood between 2 and 160 characters." };
+  }
+  if (description.length > 4000 || distanceLabel.length > 160) {
+    return { error: "Check the description and location note lengths." };
   }
 
-  const error = (message: string) =>
-    redirect(editUrl(propertyId, message));
-
-  if (name.length < 3) {
-    error("Enter a property name with at least 3 characters.");
-  }
-
-  if (!universityId) {
-    error("Choose the university this property serves.");
-  }
-
-  if (area.length < 2) {
-    error("Enter the property area or neighbourhood.");
-  }
-
-  if (description.length < 20) {
-    error("Add a clearer property description of at least 20 characters.");
-  }
-
-  if (roomType.length < 2) {
-    error("Enter the room type.");
-  }
-
-  if (!Number.isFinite(annualRent) || annualRent <= 0) {
-    error("Enter a valid annual rent.");
-  }
-
-  if (!Number.isInteger(totalCount) || totalCount < 1) {
-    error("Total rooms must be a whole number of at least 1.");
-  }
-
-  if (
-    !Number.isInteger(availableCount) ||
-    availableCount < 0 ||
-    availableCount > totalCount
-  ) {
-    error("Available rooms must be between 0 and the total room count.");
-  }
-
-  const feeLabels = formData.getAll("feeLabel").map(String);
-  const feeAmounts = formData.getAll("feeAmount").map((value) => Number(value));
-
-  const fees = feeLabels
-    .map((label, index) => ({
-      label: label.trim(),
-      amount: feeAmounts[index],
-      required: true,
-    }))
-    .filter(
-      (fee) =>
-        fee.label.length > 0 &&
-        Number.isFinite(fee.amount) &&
-        fee.amount >= 0,
-    );
-
-  const amenityIds = formData.getAll("amenities").map(String);
+  const editableFilter =
+    `id=eq.${encodeURIComponent(propertyId)}` +
+    `&provider_id=eq.${encodeURIComponent(provider.id)}` +
+    "&publication_status=in.(draft,rejected)";
 
   try {
-    await supabaseAuthenticatedRest("rpc/update_property_draft", {
-      method: "POST",
-      body: JSON.stringify({
-        p_property_id: propertyId,
-        p_university_id: universityId,
-        p_name: name,
-        p_description: description,
-        p_area: area,
-        p_distance_label: distanceLabel || null,
-        p_room_type_name: roomType,
-        p_annual_rent: annualRent,
-        p_total_count: totalCount,
-        p_available_count: availableCount,
-        p_fees: fees,
-        p_amenity_ids: amenityIds,
-      }),
-    });
-  } catch {
-    error(
-      "We could not save these changes. This property may no longer be editable.",
+    const updated = await supabaseAuthenticatedRest<Array<{ id: string }>>(
+      `properties?${editableFilter}&select=id`,
+      {
+        method: "PATCH",
+        prefer: "return=representation",
+        body: JSON.stringify({
+          name,
+          slug: `${slugify(name) || "hostel"}-${randomUUID().slice(0, 8)}`,
+          university_id: universityId,
+          area,
+          description,
+          distance_label: distanceLabel || null,
+        }),
+      },
     );
+
+    if (updated.length === 0) {
+      return {
+        error:
+          "This property is no longer editable. Only your draft or returned submissions can be changed.",
+      };
+    }
+  } catch {
+    return {
+      error:
+        "Property information could not be saved. Check your entries and try again.",
+    };
   }
 
-  revalidatePath("/list-property");
-  revalidatePath(editUrl(propertyId));
-  redirect(editUrl(propertyId, "Property changes saved."));
+  redirect(
+    `/provider/properties/${encodeURIComponent(propertyId)}?message=${encodeURIComponent("Property information saved. Review it before resubmitting to De Crown Agency.")}`,
+  );
 }
