@@ -1,4 +1,8 @@
-export type PropertyAvailability = "available" | "limited" | "occupied";
+export type PropertyAvailability =
+  | "available"
+  | "limited"
+  | "occupied"
+  | "unavailable";
 
 export interface PropertyFee {
   label: string;
@@ -19,8 +23,8 @@ export interface StudentPropertyRoomType {
   annualRent: number;
   totalRooms: number;
   availableRooms: number;
-  occupiedRooms: number;
-  capacity: number;
+  unavailableRooms: number;
+  capacity: number | null;
   availability: PropertyAvailability;
   fees: PropertyFee[];
   availabilityUpdatedAt: string;
@@ -30,6 +34,7 @@ export interface StudentProperty {
   id: string;
   slug: string;
   name: string;
+  universityId?: string | null;
   university: string;
   area: string;
   /**
@@ -40,7 +45,7 @@ export interface StudentProperty {
   annualRent: number;
   totalRooms: number;
   availableRooms: number;
-  occupiedRooms: number;
+  unavailableRooms: number;
   availability: PropertyAvailability;
   roomTypes: StudentPropertyRoomType[];
   images: StudentPropertyImage[];
@@ -53,4 +58,5 @@ export interface StudentProperty {
   fees: PropertyFee[];
   availabilityUpdatedAt: string;
   verified?: boolean;
+  inventoryUnavailable?: boolean;
 }

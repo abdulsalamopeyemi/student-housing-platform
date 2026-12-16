@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { createLandlordProfile } from "@/app/provider/onboarding/actions";
 import { getCurrentProvider } from "@/lib/data/providers";
-import { safeNextPath } from "@/lib/supabase/auth-shared";
+import { canStartProviderOnboarding, safeNextPath } from "@/lib/supabase/auth-shared";
 
 interface ProviderOnboardingContentProps {
   searchParams: Promise<{
@@ -15,7 +15,7 @@ interface ProviderOnboardingContentProps {
 export default async function ProviderOnboardingContent({
   searchParams,
 }: ProviderOnboardingContentProps) {
-  const [{ user, provider }, params] = await Promise.all([
+  const [{ user, profile, provider }, params] = await Promise.all([
     getCurrentProvider(),
     searchParams,
   ]);
@@ -27,7 +27,15 @@ export default async function ProviderOnboardingContent({
     redirect(`/login?next=${encodeURIComponent(`/provider/onboarding?next=${nextPath}`)}`);
   }
 
+  if (!canStartProviderOnboarding(user, profile?.role)) {
+    redirect("/list-property");
+  }
+
   if (provider) {
+    if (!["landlord", "property_manager"].includes(provider.provider_type)) {
+      redirect("/");
+    }
+
     return (
       <div className="mx-auto max-w-3xl px-5 py-14 lg:px-8 lg:py-20">
         <div className="rounded-3xl border border-[var(--border)] bg-white p-8">
@@ -55,7 +63,7 @@ export default async function ProviderOnboardingContent({
   }
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 lg:grid-cols-[0.9fr_1.1fr] lg:px-8 lg:py-20">
+    <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 sm:px-6 md:grid-cols-[minmax(0,.85fr)_minmax(0,1.15fr)] lg:gap-10 lg:px-8 lg:py-14">
       <div>
         <p className="text-sm font-bold uppercase tracking-wider text-[var(--emerald)]">
           Landlord setup

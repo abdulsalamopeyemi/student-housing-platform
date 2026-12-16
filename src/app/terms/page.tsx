@@ -1,22 +1,22 @@
 import LegalPageLayout from "@/components/legal/LegalPageLayout";
-import SiteFooter from "@/components/layout/SiteFooter";
-import SiteHeader from "@/components/layout/SiteHeader";
+import StudentSiteFooter from "@/components/layout/StudentSiteFooter";
+import StudentSiteHeader from "@/components/layout/StudentSiteHeader";
 
 export default function TermsPage() {
   return (
-    <>
-      <SiteHeader />
+    <div className="student-experience flex min-h-full flex-1 flex-col">
+      <StudentSiteHeader />
       <main className="flex-1 bg-[var(--paper)]">
         <LegalPageLayout
           eyebrow="Terms of use"
           title="A clear starting point for using the marketplace."
-          summary="These draft terms describe how students and accommodation providers use Student Housing. The operator’s legal identity, governing law, payment terms, and complaint process must be reviewed before launch."
+          summary="These draft terms describe how students and accommodation providers use the marketplace. The operator’s legal identity, governing law, payment terms, and complaint process must be reviewed before launch."
           sections={[
             {
               title: "What the service does",
               content: (
                 <p>
-                  Student Housing helps students discover accommodation,
+                  The marketplace helps students discover accommodation,
                   compare listing information, save homes, and request
                   inspections. It also gives providers tools to submit and
                   manage listings. The platform is a marketplace and is not
@@ -42,7 +42,7 @@ export default function TermsPage() {
                 <p>
                   Listings may be reviewed before publication. A platform
                   verification or approval label describes the review completed
-                  by Student Housing; it is not a guarantee of a property’s
+                  by the marketplace; it is not a guarantee of a property’s
                   condition, continuing availability, safety, ownership, or a
                   provider’s future conduct. An inspection request is an
                   enquiry only: it does not reserve a room or create a tenancy.
@@ -72,7 +72,7 @@ export default function TermsPage() {
                   Do not use the service to defraud, harass, discriminate,
                   distribute harmful material, interfere with other users, or
                   bypass platform safeguards. You can report a suspicious or
-                  inaccurate listing. Student Housing may review reports and
+                  inaccurate listing. The marketplace may review reports and
                   restrict content or accounts under rules that need final
                   operator and legal approval.
                 </p>
@@ -94,7 +94,7 @@ export default function TermsPage() {
           ]}
         />
       </main>
-      <SiteFooter />
-    </>
+      <StudentSiteFooter />
+    </div>
   );
 }

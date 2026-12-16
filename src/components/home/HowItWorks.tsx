@@ -1,70 +1,40 @@
+import Link from "next/link";
+
 const steps = [
-  {
-    number: "01",
-    title: "Search by campus and budget",
-    description:
-      "Start with where you study, what you can afford, and the room type that suits you.",
-  },
-  {
-    number: "02",
-    title: "Compare the important details",
-    description:
-      "Check price, facilities, availability, location context and trust information side by side.",
-  },
-  {
-    number: "03",
-    title: "Request an inspection",
-    description:
-      "When a place looks right, request a viewing and visit before making a decision.",
-  },
+  { title: "Make a shortlist", description: "Look at location, photos and facilities. Compare annual rent and required fees." },
+  { title: "Choose a room", description: "See individual rooms and their availability. You can request a visit before deciding." },
+  { title: "Request a hold", description: "Sign in to request a temporary hold on the exact room. Follow its status in your tenant portal." },
 ];
 
 export default function HowItWorks() {
   return (
-    <section
-      id="how-it-works"
-      className="scroll-mt-24 bg-[var(--landing-sand)] py-20 sm:scroll-mt-28 sm:py-28"
-    >
-      <div className="mx-auto max-w-7xl px-5 lg:px-8">
-        <div className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr] lg:items-end">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--landing-orange)]">
-              Three simple steps
-            </p>
-            <h2 className="mt-4 max-w-xl font-serif text-4xl leading-[1.05] tracking-[-0.03em] text-[var(--forest)] sm:text-5xl">
-              From first search
-              <br />
-              to in-person visit.
-            </h2>
-          </div>
-          <p className="max-w-xl leading-7 text-[var(--muted)] lg:justify-self-end">
-            A more considered way to find somewhere near campus, without
-            confusing an enquiry with a confirmed room.
-          </p>
+    <section id="how-it-works" className="scroll-mt-24 bg-[#eaf1f8]">
+      <div className="mx-auto grid max-w-7xl gap-8 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:gap-16 lg:px-10">
+        <div>
+          <h2 className="max-w-sm font-serif text-4xl leading-[1.02] tracking-tight text-[var(--ink)] sm:text-5xl">From browsing<br />to a room hold</h2>
+          <Link href="/book" className="mt-5 inline-flex min-h-11 items-center gap-3 border-b-2 border-[var(--gold)] text-sm font-bold text-[var(--ink)]">Plan a booking <span aria-hidden="true">→</span></Link>
         </div>
-
-        <ol className="mt-14 grid gap-10 md:grid-cols-3 md:gap-8">
-          {steps.map((step) => (
-            <li key={step.number} className="relative">
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-sm font-bold tracking-[0.2em] text-[var(--landing-orange)]">
-                  {step.number}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="h-px flex-1 bg-[var(--forest)]/15"
-                />
+        <ol className="border-y border-[#c8d6e7]">
+          {steps.map(({ title, description }, index) => (
+            <li key={title} className="grid grid-cols-[2.7rem_minmax(0,1fr)] gap-3 border-b border-[#c8d6e7] py-4 last:border-b-0 sm:py-5">
+              <span className="font-mono text-sm text-[var(--emerald)]" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+              <div>
+                <h3 className="font-serif text-xl font-semibold text-[var(--ink)]">{title}</h3>
+                <p className="mt-1 text-sm leading-6 text-[var(--muted)]">{description}</p>
               </div>
-
-              <h3 className="mt-5 max-w-xs font-serif text-2xl leading-[1.1] text-[var(--forest)] sm:text-3xl">
-                {step.title}
-              </h3>
-              <p className="mt-3 max-w-sm text-sm leading-6 text-[var(--muted)]">
-                {step.description}
-              </p>
             </li>
           ))}
         </ol>
+        <p className="text-sm text-[var(--muted)] lg:col-start-2">Room payments are currently unavailable. Check your booking status for updates.</p>
+      </div>
+      <div className="bg-[#102a56] text-white">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-10">
+          <div>
+            <h2 className="font-serif text-2xl sm:text-3xl">Manage a student residence?</h2>
+            <p className="mt-1 text-sm text-white/80">Prepare a listing for De Crown Agency to review.</p>
+          </div>
+          <Link href="/list-property" className="inline-flex min-h-11 w-fit items-center gap-3 rounded-lg border border-white/40 px-4 text-sm font-semibold hover:bg-white/10">List a property <span aria-hidden="true">→</span></Link>
+        </div>
       </div>
     </section>
   );

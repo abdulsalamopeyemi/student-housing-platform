@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 import {
@@ -33,6 +34,7 @@ export default function PropertyImageManager({
   publicationStatus,
   initialImages,
 }: PropertyImageManagerProps) {
+  const router = useRouter();
   const [images, setImages] = useState(
     [...initialImages].sort((a, b) => a.sort_order - b.sort_order),
   );
@@ -126,6 +128,7 @@ export default function PropertyImageManager({
           ? `${result.images.length} ${result.images.length === 1 ? "photo" : "photos"} uploaded. The first is now the cover.`
           : `${result.images.length} ${result.images.length === 1 ? "photo" : "photos"} uploaded.`,
       );
+      router.refresh();
     } catch (error) {
       setIsError(true);
       setMessage(
@@ -163,6 +166,7 @@ export default function PropertyImageManager({
       });
       setIsError(false);
       setMessage("Photo removed.");
+      router.refresh();
     } catch (error) {
       setIsError(true);
       setMessage(
@@ -208,6 +212,7 @@ export default function PropertyImageManager({
       });
       setIsError(false);
       setMessage("Cover photo updated.");
+      router.refresh();
     } catch (error) {
       setIsError(true);
       setMessage(
@@ -221,13 +226,10 @@ export default function PropertyImageManager({
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr]">
-      <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-        <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
-          Upload property photos
-        </p>
-        <h2 className="mt-3 text-2xl font-bold text-[var(--forest)]">
-          Show students what they are considering.
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)] lg:gap-7">
+      <section className="min-w-0 rounded-xl border border-[var(--border)] bg-white p-4 sm:p-6">
+        <h2 className="font-serif text-2xl font-semibold text-[var(--forest)]">
+          Add listing photos
         </h2>
         <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
           Use clear, recent photos of the room, bathroom, compound and important
@@ -265,7 +267,7 @@ export default function PropertyImageManager({
               onChange={(event) =>
                 setSelectedFileCount(event.target.files?.length ?? 0)
               }
-              className="block w-full rounded-xl border border-[var(--border)] bg-white px-3 py-3 text-sm text-[var(--muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--cream)] file:px-3 file:py-2 file:font-semibold file:text-[var(--forest)]"
+              className="block w-full min-w-0 rounded-lg border border-[var(--control-border)] bg-white px-3 py-3 text-sm text-[var(--muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--cream)] file:px-3 file:py-2 file:font-semibold file:text-[var(--forest)]"
             />
             {selectedFileCount > 0 ? (
               <span className="mt-2 block text-xs font-semibold text-[var(--emerald)]">
@@ -321,11 +323,19 @@ export default function PropertyImageManager({
 
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
-            href="/list-property"
+            href={`/provider/properties/${encodeURIComponent(propertyId)}`}
             className="rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--forest)]"
           >
-            Back to workspace
+            Back to property
           </Link>
+          {canUpload && images.length > 0 ? (
+            <Link
+              href={`/provider/properties/${encodeURIComponent(propertyId)}#agency-review`}
+              className="rounded-xl bg-[var(--forest)] px-4 py-2.5 text-sm font-semibold text-white"
+            >
+              Continue to listing review
+            </Link>
+          ) : null}
           {publicationStatus === "published" ? (
             <Link
               href={`/properties/${propertySlug}`}
@@ -338,7 +348,7 @@ export default function PropertyImageManager({
       </section>
 
       <section>
-        <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
               Property gallery
@@ -373,6 +383,7 @@ export default function PropertyImageManager({
                   fill
                   sizes="(min-width: 1024px) 55vw, 100vw"
                   className="object-cover"
+                  unoptimized
                 />
                 <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1 text-xs font-bold text-[var(--forest)]">
                   Cover photo
@@ -393,6 +404,7 @@ export default function PropertyImageManager({
                       fill
                       sizes="(min-width: 1024px) 27vw, (min-width: 640px) 50vw, 100vw"
                       className="object-cover"
+                      unoptimized
                     />
                   </div>
                   <div className="p-4">

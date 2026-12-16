@@ -1,392 +1,350 @@
-import Image from "next/image";
 import Link from "next/link";
 import { io } from "next/cache";
 import { notFound } from "next/navigation";
 
 import InspectionRequestForm from "@/components/property/InspectionRequestForm";
+import PhysicalRoomSelection from "@/components/property/PhysicalRoomSelection";
+import PropertyGallery from "@/components/property/PropertyGallery";
+import { ComparePropertyButton } from "@/components/property/PropertyComparisonControls";
 import ReportPropertyForm from "@/components/property/ReportPropertyForm";
 import SavePropertyButton from "@/components/property/SavePropertyButton";
-import { getAvailabilityFreshness } from "@/lib/availability";
 import { getCurrentAccount } from "@/lib/data/account";
-import { getPublishedPropertyBySlug } from "@/lib/data/public-properties";
+import { getOpenAcademicSessionOptions } from "@/lib/data/academic-session-options";
+import { selectAutomaticSession } from "@/lib/booking/automatic-session";
+import {
+  getAvailablePhysicalRooms,
+  getPublishedPropertyBySlug,
+  RoomInventoryUnavailableError,
+} from "@/lib/data/public-properties";
+import { getAnnualAccommodationCost } from "@/lib/pricing/annual-accommodation-cost";
 import { isPropertySaved } from "@/lib/data/student-saved-properties";
 
 const currencyFormatter = new Intl.NumberFormat("en-NG", {
   style: "currency",
   currency: "NGN",
-  maximumFractionDigits: 0,
+  maximumFractionDigits: 2,
 });
 
 interface PropertyDetailsContentProps {
   params: Promise<{
     slug: string;
   }>;
+  searchParams: Promise<{
+    roomTypeId?: string;
+    universityId?: string;
+    physicalRoomId?: string;
+    arrangement?: string;
+  }>;
 }
 
 export default async function PropertyDetailsContent({
   params,
+  searchParams,
 }: PropertyDetailsContentProps) {
-  const { slug } = await params;
+  const [{ slug }, journeyContext] = await Promise.all([params, searchParams]);
+  const propertyHref = `/properties/${encodeURIComponent(slug)}`;
+  const retryParams = new URLSearchParams();
+  for (const key of ["roomTypeId", "universityId", "physicalRoomId", "arrangement"] as const) {
+    const value = journeyContext[key];
+    if (typeof value === "string" && value) retryParams.set(key, value);
+  }
+  const retryHref = retryParams.size ? `${propertyHref}?${retryParams}` : propertyHref;
   const [property, account] = await Promise.all([
-    getPublishedPropertyBySlug(slug),
+    getPublishedPropertyBySlug(slug, undefined, { allowMissingInventory: true }),
     getCurrentAccount(),
   ]);
 
-  if (!property) {
-    notFound();
+  if (!property) notFound();
+
+  const isStudent = account.profile?.role === "student";
+  const initiallySaved = isStudent ? await isPropertySaved(property.id).catch(() => null) : false;
+  const universityId = property.universityId;
+  const sessionOptions = universityId && !property.inventoryUnavailable
+    ? await getOpenAcademicSessionOptions(universityId)
+    : null;
+  const selectedSession =
+    sessionOptions?.status === "available" && universityId
+      ? selectAutomaticSession(sessionOptions.sessions, universityId)
+      : null;
+
+  let physicalRooms: Awaited<ReturnType<typeof getAvailablePhysicalRooms>> = [];
+  let inventoryUnavailable = Boolean(property.inventoryUnavailable);
+  if (selectedSession) {
+    try {
+      physicalRooms = await getAvailablePhysicalRooms(
+        selectedSession.id,
+        property.id,
+        account.profile?.role === "student",
+      );
+    } catch (error) {
+      if (!(error instanceof RoomInventoryUnavailableError)) throw error;
+      inventoryUnavailable = true;
+    }
   }
 
-  const initiallySaved =
-    account.profile?.role === "student"
-      ? await isPropertySaved(property.id)
-      : false;
-
-  const availabilityLabel =
-    property.availability === "occupied"
-      ? "Fully occupied"
-      : property.availability === "limited"
-        ? `${property.availableRooms} rooms left`
-        : `${property.availableRooms} rooms available`;
-
   await io();
-  const availabilityFreshness = getAvailabilityFreshness(
-    property.availabilityUpdatedAt,
-  );
+
+  const roomCosts = property.roomTypes.map((room) => ({
+    room,
+    ...getAnnualAccommodationCost(room),
+  }));
+  const lowestRequiredTotal = Math.min(...roomCosts.map((room) => room.total));
   const facilityItems = [...new Set([...property.facilities, ...property.utilities])];
+  const sessionFormAction = `/properties/${encodeURIComponent(property.slug)}`;
 
   return (
-    <>
-      <section className="bg-[var(--cream)] py-10 sm:py-14">
-        <div className="mx-auto max-w-7xl px-5 lg:px-8">
-          <Link
-            href="/explore"
-            className="text-sm font-semibold text-[var(--emerald)]"
-          >
-            ← Back to explore
-          </Link>
+    <section className="bg-[#fbf8f2] py-7 sm:py-10">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <Link
+          href="/explore"
+          className="inline-flex min-h-11 items-center text-sm font-semibold text-[#102a56] underline decoration-[#e8622c] underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#102a56]"
+        >
+          ← Back to Explore
+        </Link>
 
-          <div className="mt-6 grid gap-8 lg:grid-cols-[1.2fr_0.8fr]">
-            <div>
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-[var(--forest)]">
-                  {property.verified ? "Verified listing" : "Listing"}
-                </span>
-
-                <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-[var(--emerald)]">
-                  {availabilityLabel}
-                </span>
-              </div>
-
-              <h1 className="mt-4 text-4xl font-bold tracking-tight text-[var(--forest)] sm:text-5xl">
-                {property.name}
-              </h1>
-
-              <div className="mt-4 border-l-2 border-[var(--gold)] pl-4">
-                <p className="text-sm font-semibold text-[var(--forest)]">
-                  {property.area} · {property.university}
-                </p>
-                {property.distanceFromCampus !== "Distance not provided" ? (
-                  <p className="mt-1 text-sm text-[var(--muted)]">
-                    {property.distanceFromCampus}
-                  </p>
-                ) : null}
-              </div>
-
-              <p className="mt-6 max-w-3xl text-base leading-7 text-[var(--muted)]">
-                {property.description}
-              </p>
-            </div>
-
-            <div className="rounded-3xl bg-[var(--forest)] p-6 text-white">
-              <p className="text-sm font-semibold text-white/70">
-                {property.roomTypes.length > 1 ? "Room types from" : "Annual rent"}
-              </p>
-              <p className="mt-2 text-4xl font-bold">
-                {currencyFormatter.format(property.annualRent)}
-              </p>
-              <p className="mt-3 text-sm text-white/65">
-                Review the full required-fee breakdown below before making any
-                payment decision.
-              </p>
-
-              <div className="mt-6">
-                <SavePropertyButton
-                  propertyId={property.id}
-                  propertySlug={property.slug}
-                  propertyName={property.name}
-                  initiallySaved={initiallySaved}
-                />
-              </div>
-            </div>
+        <header className="mb-5 mt-4 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border)] pb-5 sm:mb-7">
+          <div className="min-w-0">
+            <p className="text-sm text-[var(--muted)]">
+              <span className="font-semibold text-[var(--ink)]">{property.university}</span>
+              {" · "}{property.area}
+              {property.distanceFromCampus !== "Distance not provided" ? ` · ${property.distanceFromCampus}` : ""}
+            </p>
+            <h1 className="mt-2 break-words font-serif text-[clamp(2rem,5vw,3.75rem)] font-medium leading-tight tracking-tight text-[var(--ink)]">{property.name}</h1>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SavePropertyButton propertyId={property.id} propertySlug={property.slug} propertyName={property.name} initiallySaved={initiallySaved ?? false} variant="light" presentation="compact" />
+            <ComparePropertyButton property={property} presentation="label" />
+          </div>
+        </header>
+        <nav aria-label="Property sections" className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-0 border-b border-[var(--border)] pb-3 text-sm font-semibold text-[var(--ink)]">
+          <a href="#availability" className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">Rooms & availability</a>
+          <a href="#annual-costs-heading" className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">Annual costs</a>
+          <a href="#residence-overview" className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">About the residence</a>
+          <a href="#property-inspection" className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">Inspection</a>
+        </nav>
 
-          {property.images.length > 0 ? (
-            <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {property.images.slice(0, 5).map((image, index) => (
-                <div
-                  key={image.id}
-                  className={[
-                    "relative overflow-hidden rounded-2xl border border-white/30 bg-white",
-                    index === 0
-                      ? "aspect-[16/10] sm:col-span-2 lg:row-span-2 lg:aspect-auto lg:min-h-[420px]"
-                      : "aspect-[4/3]",
-                  ].join(" ")}
-                >
-                  <Image
-                    src={image.url}
-                    alt={image.altText || `${property.name} photo ${index + 1}`}
-                    fill
-                    priority={index === 0}
-                    sizes={
-                      index === 0
-                        ? "(min-width: 1024px) 50vw, 100vw"
-                        : "(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
-                    }
-                    className="object-cover"
-                  />
-                  {index === 0 ? (
-                    <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1 text-xs font-bold text-[var(--forest)]">
-                      Cover photo
-                    </span>
-                  ) : null}
-                </div>
-              ))}
+        <div className="grid items-start gap-5 min-[820px]:grid-cols-[minmax(0,1fr)_minmax(16rem,.57fr)] lg:gap-8">
+          <PropertyGallery images={property.images.slice(0, 5)} propertyName={property.name} />
+          <aside id="availability" aria-label="Cost and room availability" className="scroll-mt-24 overflow-hidden rounded-xl border border-[var(--border)] bg-white">
+            <div className="bg-[var(--midnight)] px-5 py-5 text-white sm:px-6">
+              <p className="text-xs font-semibold text-[#f2c572]">Required annual cost from</p>
+              <p className="mt-1 font-serif text-3xl font-medium tabular-nums">{currencyFormatter.format(lowestRequiredTotal)}</p>
+              <a href="#annual-costs-heading" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-white underline decoration-white/45 underline-offset-4">See rent and fees</a>
             </div>
-          ) : (
-            <div className="mt-8 rounded-3xl border border-dashed border-[var(--border)] bg-white/60 px-6 py-10 text-center">
-              <p className="text-sm font-semibold text-[var(--muted)]">
-                Property photos have not been added yet.
+            <div className="p-5 sm:p-6">
+            <div>
+              <p className="block text-xs font-semibold text-[#102a56]">
+                Room availability
               </p>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="bg-[var(--paper)] py-14">
-        <div className="mx-auto grid max-w-7xl gap-8 px-5 lg:grid-cols-[1.15fr_0.85fr] lg:px-8">
-          <div className="space-y-8">
-            <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-              <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
-                Property overview
-              </p>
-
-              <div className="mt-6 grid gap-5 sm:grid-cols-2">
-                <div className="sm:col-span-2 grid grid-cols-3 gap-3 rounded-2xl bg-[var(--cream)] p-4 text-center">
-                  <div>
-                    <p className="text-2xl font-bold text-[var(--forest)]">{property.totalRooms}</p>
-                    <p className="mt-1 text-xs font-medium text-[var(--muted)]">Total rooms</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold text-[var(--forest)]">{property.availableRooms}</p>
-                    <p className="mt-1 text-xs font-medium text-[var(--muted)]">Available</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold text-[var(--forest)]">{property.occupiedRooms}</p>
-                    <p className="mt-1 text-xs font-medium text-[var(--muted)]">Occupied</p>
-                  </div>
+              {inventoryUnavailable ? (
+                <div role="status" className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                  <p>Room availability is temporarily unavailable.</p>
+                  <Link href={retryHref} className="mt-2 inline-flex min-h-10 items-center font-semibold text-[var(--ink)] underline decoration-[var(--gold)] underline-offset-4">Check again</Link>
                 </div>
-                <div className="sm:col-span-2">
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
-                    Room types
+              ) : selectedSession ? (
+                <p className="mt-2 text-sm leading-6 text-slate-600">
+                  Showing rooms for {selectedSession.name}.
+                </p>
+              ) : sessionOptions?.status === "available" ? (
+                <p role="status" className="mt-2 text-sm leading-6 text-slate-600">
+                  No academic session is currently open for {property.university}.
+                  Room availability cannot be confirmed until a session opens.
+                </p>
+              ) : sessionOptions?.status === "migration_unavailable" ? (
+                <p role="status" className="mt-2 text-sm leading-6 text-slate-600">
+                  Session data is temporarily unavailable. No room availability
+                  is being assumed.
+                </p>
+              ) : sessionOptions ? (
+                <div role="status" className="mt-2">
+                  <p className="text-sm leading-6 text-slate-600">
+                    Sign in with a student account to view sessions and room availability.
                   </p>
-                  <ul className="mt-3 grid gap-2">
-                    {property.roomTypes.map((room) => (
-                      <li
-                        key={room.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--cream)] px-4 py-3"
-                      >
-                        <div>
-                          <p className="font-semibold capitalize text-[var(--forest)]">
-                            {room.name}
-                          </p>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            Sleeps {room.capacity} · {room.availableRooms} of{" "}
-                            {room.totalRooms} available
-                          </p>
-                        </div>
-                        <p className="font-bold text-[var(--forest)]">
-                          {currencyFormatter.format(room.annualRent)}
-                          <span className="text-xs font-medium text-[var(--muted)]">
-                            {" "}
-                            / year
-                          </span>
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
-                    Availability last updated
-                  </p>
-                  <p
-                    className={[
-                      "mt-2 font-semibold",
-                      availabilityFreshness.isStale
-                        ? "text-amber-700"
-                        : "text-[var(--forest)]",
-                    ].join(" ")}
+                  <Link
+                    href={`/login?next=${encodeURIComponent(sessionFormAction)}`}
+                    className="mt-3 inline-flex min-h-10 items-center border border-[#102a56] px-4 text-sm font-semibold text-[#102a56] hover:bg-[#f1e9dc]"
                   >
-                    {availabilityFreshness.label}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    {availabilityFreshness.dateLabel}
-                  </p>
-                  {availabilityFreshness.isStale ? (
-                    <p className="mt-2 text-xs leading-5 text-amber-700">
-                      Availability has not been updated recently. Confirm with
-                      the property contact before making plans or payments.
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                      Room availability can change. Confirm it again before
-                      making a payment.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-              <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
-                Facilities and utilities
-              </p>
-
-              {facilityItems.length > 0 ? (
-                <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                  {facilityItems.map((item) => (
-                    <div
-                      key={item}
-                      className="rounded-2xl bg-[var(--cream)] px-4 py-3 text-sm font-semibold text-[var(--forest)]"
-                    >
-                      {item}
-                    </div>
-                  ))}
+                    Sign in to view rooms
+                  </Link>
                 </div>
               ) : (
-                <p className="mt-4 text-sm text-[var(--muted)]">
-                  No facilities have been added to this listing yet.
+                <p role="status" className="mt-2 text-sm leading-6 text-slate-600">
+                  An academic session is not linked to this residence.
                 </p>
               )}
-              {property.securityDetails ? (
-                <div className="mt-6 rounded-2xl bg-[var(--cream)] p-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
-                    Security
-                  </p>
-                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--forest)]">
-                    {property.securityDetails}
-                  </p>
-                </div>
-              ) : null}
-              {property.connectivityDetails ? (
-                <div className="mt-3 rounded-2xl bg-[var(--cream)] p-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
-                    Connectivity
-                  </p>
-                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--forest)]">
-                    {property.connectivityDetails}
-                  </p>
-                </div>
-              ) : null}
-            </section>
+            </div>
 
-            <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-              <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
-                Cost breakdown by room type
-              </p>
-
-              <div className="mt-6 space-y-4">
-                {property.roomTypes.map((room) => {
-                  const totalRequired = room.fees
-                    .filter((fee) => fee.required)
-                    .reduce((total, fee) => total + fee.amount, 0);
-
-                  return (
-                    <div
-                      key={room.id}
-                      className="rounded-2xl border border-[var(--border)] p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="font-bold capitalize text-[var(--forest)]">
-                            {room.name}
-                          </p>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            {room.availableRooms} of {room.totalRooms} rooms
-                            available
-                          </p>
-                        </div>
-                        <p className="font-bold text-[var(--forest)]">
-                          {currencyFormatter.format(totalRequired)}
-                          <span className="text-xs font-medium text-[var(--muted)]">
-                            {" "}
-                            required
-                          </span>
-                        </p>
-                      </div>
-
-                      <div className="mt-3 divide-y divide-[var(--border)]">
-                        {room.fees.map((fee) => (
-                          <div
-                            key={`${room.id}-${fee.label}-${fee.amount}`}
-                            className="flex items-center justify-between gap-4 py-3"
-                          >
-                            <div>
-                              <p className="text-sm font-semibold text-[var(--forest)]">
-                                {fee.label}
-                              </p>
-                              <p className="mt-0.5 text-xs text-[var(--muted)]">
-                                {fee.required ? "Required" : "Optional"}
-                              </p>
-                            </div>
-                            <p className="text-sm font-bold text-[var(--forest)]">
-                              {currencyFormatter.format(fee.amount)}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+            {!inventoryUnavailable && selectedSession ? (
+              <div role="status" className="mt-4">
+                {physicalRooms.length > 0 ? (
+                  <p className="text-sm font-semibold text-[#245b3e]">
+                    {physicalRooms.length} verified{" "}
+                    {physicalRooms.length === 1 ? "room has" : "rooms have"} open
+                    capacity for {selectedSession.name}.
+                  </p>
+                ) : (
+                  <p className="text-sm font-semibold text-slate-600">
+                    No verified rooms have open capacity for {selectedSession.name}.
+                  </p>
+                )}
               </div>
+            ) : null}
 
-              <p className="mt-5 rounded-2xl bg-[var(--cream)] px-4 py-3 text-xs leading-5 text-[var(--muted)]">
-                Choose a room type when requesting an inspection. The final
-                amount depends on the room type you select.
-              </p>
-            </section>
+            {selectedSession && physicalRooms.length > 0 ? (
+              <a
+                href="#physical-rooms"
+                className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-[#f2c572] px-5 py-3 text-sm font-bold text-[var(--ink)] hover:bg-[#f7d599] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#102a56]"
+              >
+                Choose from {physicalRooms.length} verified{" "}
+                {physicalRooms.length === 1 ? "room" : "rooms"}
+              </a>
+            ) : null}
 
-            <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-              <p className="text-sm font-bold uppercase tracking-wide text-[var(--emerald)]">
-                Trust status
-              </p>
+            </div>
+          </aside>
+        </div>
 
-              <h2 className="mt-3 text-2xl font-bold text-[var(--forest)]">
-                {property.verified
-                  ? "This listing has passed platform review."
-                  : "Verification is pending."}
-              </h2>
-
-              <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                Verification reflects the platform review status. Students
-                should still inspect accommodation and confirm payment details
-                before making a final decision.
-              </p>
-            </section>
-
-            <ReportPropertyForm
+        {!inventoryUnavailable ? <div className="mt-10">
+          {selectedSession && universityId ? (
+            <PhysicalRoomSelection
               propertyId={property.id}
+              propertyName={property.name}
               propertySlug={property.slug}
+              universityId={universityId}
+              rooms={physicalRooms}
+              roomTypes={property.roomTypes}
+              selectedRoomId={journeyContext.physicalRoomId}
+              arrangement={journeyContext.arrangement}
             />
+          ) : (
+            <section
+              id="physical-rooms"
+              className="scroll-mt-24 border-y border-[#e2dccf] py-8"
+            >
+              <h2 className="mt-2 font-serif text-2xl text-[#102a56]">
+                Rooms are not available to book yet
+              </h2>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+                Room availability will appear when the agency opens a booking period.
+              </p>
+            </section>
+          )}
+        </div> : null}
+
+        <section id="residence-overview" className="mt-9 scroll-mt-24 rounded-xl border border-[var(--border)] bg-white px-5 py-6 sm:px-8">
+          <div className="grid gap-6 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <div>
+              <h2 className="font-serif text-3xl text-[var(--ink)]">About the residence</h2>
+              <p className="mt-3 whitespace-pre-line text-sm leading-7 text-[var(--muted)] sm:text-base">{property.description}</p>
+              {property.verified ? <p className="mt-4 text-sm font-semibold text-[#245b3e]">Listing reviewed by De Crown Agency</p> : null}
+            </div>
+            <div className="border-t border-[var(--border)] pt-5 md:border-l md:border-t-0 md:pl-7 md:pt-0">
+              <h3 className="text-sm font-bold text-[var(--ink)]">Facilities and utilities</h3>
+              {facilityItems.length ? (
+                <ul className="mt-3 flex flex-wrap gap-2">
+                  {facilityItems.map((facility) => <li key={facility} className="rounded-full border border-[var(--border)] bg-[var(--paper)] px-3 py-1.5 text-xs font-medium text-[var(--ink)]">{facility}</li>)}
+                </ul>
+              ) : <p className="mt-2 text-sm text-[var(--muted)]">Facilities have not been provided.</p>}
+              {property.securityDetails ? <p className="mt-4 text-sm leading-6 text-[var(--muted)]"><strong className="text-[var(--ink)]">Security </strong>{property.securityDetails}</p> : null}
+              {property.connectivityDetails ? <p className="mt-2 text-sm leading-6 text-[var(--muted)]"><strong className="text-[var(--ink)]">Connectivity </strong>{property.connectivityDetails}</p> : null}
+            </div>
+          </div>
+        </section>
+
+        <div className="mt-10 grid items-start gap-6 border-t border-[#e2dccf] pt-8 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div>
+            <section aria-labelledby="annual-costs-heading">
+              <h2
+                id="annual-costs-heading"
+                className="scroll-mt-24 font-serif text-3xl text-[var(--ink)]"
+              >
+                Annual cost by room type
+              </h2>
+              <div className="mt-4 divide-y divide-[#e2dccf] border-y border-[#e2dccf]">
+                {roomCosts.map(({ room, requiredFees, optionalFees, total }) => (
+                  <details
+                    key={room.id}
+                    open
+                    className="group py-4"
+                  >
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#102a56]">
+                      <span>
+                        <span className="block font-semibold capitalize text-[#102a56]">
+                          {room.name}
+                        </span>
+                        <span className="mt-1 block text-xs text-slate-500">
+                          {currencyFormatter.format(room.annualRent)} annual rent
+                        </span>
+                      </span>
+                      <span className="text-right">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          Required annual total
+                        </span>
+                        <span className="mt-1 block font-semibold tabular-nums text-[#102a56]">
+                          {currencyFormatter.format(total)}
+                        </span>
+                      </span>
+                    </summary>
+                    <dl className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                      <div className="flex justify-between gap-4 text-sm">
+                        <dt className="text-slate-600">Annual rent · required</dt>
+                        <dd className="shrink-0 tabular-nums text-[#102a56]">
+                          {currencyFormatter.format(room.annualRent)}
+                        </dd>
+                      </div>
+                      {[...requiredFees, ...optionalFees].map((fee, index) => (
+                        <div
+                          key={`${room.id}-${fee.label}-${index}`}
+                          className="flex justify-between gap-4 text-sm"
+                        >
+                          <dt className="text-slate-600">
+                            {fee.label}
+                            {fee.required ? " · required" : " · optional"}
+                          </dt>
+                          <dd className="shrink-0 tabular-nums text-[#102a56]">
+                            {currencyFormatter.format(fee.amount)}
+                          </dd>
+                        </div>
+                      ))}
+                      {optionalFees.length > 0 ? (
+                        <p className="pt-1 text-xs text-slate-500">
+                          Optional fees are shown separately and are not part of
+                          the required total.
+                        </p>
+                      ) : null}
+                    </dl>
+                  </details>
+                ))}
+              </div>
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                Prices shown are annual. A room review is not a reservation;
+                the server checks the exact room again before a hold.
+              </p>
+            </section>
+
+            <div className="mt-8">
+              <ReportPropertyForm
+                propertyId={property.id}
+                propertySlug={property.slug}
+              />
+            </div>
           </div>
 
-          <aside>
-            <div className="lg:sticky lg:top-24">
+          <aside id="property-inspection" className="scroll-mt-24 border-t-2 border-[#102a56] pt-5">
+            <h2 className="font-serif text-xl text-[#102a56]">
+              Request an inspection
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Inspections are optional and do not reserve a room.
+            </p>
+            <div className="mt-4">
               <InspectionRequestForm
                 propertyId={property.id}
                 propertySlug={property.slug}
                 propertyName={property.name}
+                initialRoomTypeId={journeyContext.roomTypeId}
+                universityId={universityId}
+                sessionId={selectedSession?.id}
                 roomTypes={property.roomTypes.map((room) => ({
                   id: room.id,
                   name: room.name,
@@ -397,7 +355,7 @@ export default async function PropertyDetailsContent({
             </div>
           </aside>
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

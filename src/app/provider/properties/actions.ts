@@ -2,19 +2,24 @@
 
 import { redirect } from "next/navigation";
 
+import type { FormActionState } from "@/components/provider/ActionStateForm";
 import { requireLandlord } from "@/lib/data/landlord-auth";
+import { getLatestPropertyDetailsStatuses } from "@/lib/data/property-details";
+import {
+  listingReviewBlocker,
+  listingSubmissionBlocker,
+} from "@/lib/provider/listing-progress";
 import { supabaseAuthenticatedRest } from "@/lib/supabase/authenticated-rest";
 
-function propertyMessage(propertyId: string, message: string) {
-  return `/provider/properties/${encodeURIComponent(propertyId)}?message=${encodeURIComponent(message)}`;
-}
-
-export async function submitPropertyForReview(formData: FormData) {
+export async function submitPropertyForReview(
+  _previousState: FormActionState,
+  formData: FormData,
+): Promise<FormActionState> {
   const { provider } = await requireLandlord();
   const propertyId = String(formData.get("propertyId") ?? "").trim();
 
   if (!propertyId) {
-    redirect("/provider/properties?error=Property+could+not+be+submitted.");
+    return { error: "Property could not be submitted. Refresh and try again." };
   }
 
   const submissionFilter =
@@ -22,32 +27,76 @@ export async function submitPropertyForReview(formData: FormData) {
     `&provider_id=eq.${encodeURIComponent(provider.id)}` +
     "&publication_status=in.(draft,rejected)";
 
-  let draft: Array<{ id: string; description: string }> = [];
+  let draft: Array<{
+    id: string;
+    description: string;
+    property_images: Array<{ id: string }>;
+  }> = [];
 
   try {
     draft = await supabaseAuthenticatedRest<
-      Array<{ id: string; description: string }>
-    >(`properties?${submissionFilter}&select=id,description&limit=1`);
+      Array<{
+        id: string;
+        description: string;
+        property_images: Array<{ id: string }>;
+      }>
+    >(`properties?${submissionFilter}&select=id,description,property_images(id)&limit=1`);
   } catch {
-    redirect(propertyMessage(propertyId, "The hostel could not be submitted. Please try again."));
+    return { error: "The hostel could not be submitted. Please try again." };
   }
 
   if (!draft[0]) {
-    redirect(
-      propertyMessage(
-        propertyId,
+    return {
+      error:
         "Only a draft or returned hostel you own can be submitted for agency review.",
-      ),
-    );
+    };
   }
 
-  if (draft[0].description.trim().length < 20) {
-    redirect(
-      propertyMessage(
-        propertyId,
-        "Add a property description of at least 20 characters before submitting.",
-      ),
+  let detailsResult: Awaited<ReturnType<typeof getLatestPropertyDetailsStatuses>>;
+  try {
+    detailsResult = await getLatestPropertyDetailsStatuses(
+      [propertyId],
+      provider.id,
     );
+  } catch {
+    return {
+      error: "Property details review status could not be checked. Please try again.",
+    };
+  }
+
+  const latestDetails =
+    detailsResult.status === "available"
+      ? detailsResult.submissions[0] ?? null
+      : null;
+  const detailsBlocker = listingSubmissionBlocker({
+    detailsAvailable: detailsResult.status === "available",
+    detailStatus:
+      detailsResult.status === "available"
+        ? latestDetails?.status ?? null
+        : undefined,
+    photoPublicationPending: Boolean(
+      latestDetails?.status === "approved" &&
+        latestDetails.photo_paths.length > 0 &&
+        !latestDetails.photos_published_at,
+    ),
+  });
+  if (detailsBlocker) {
+    return { error: detailsBlocker };
+  }
+
+  const blocker = listingReviewBlocker(draft[0].description, draft[0].property_images.length);
+  if (blocker === "description") {
+    return {
+      error:
+        "Add a property description of at least 20 characters before submitting.",
+    };
+  }
+
+  if (blocker === "photos") {
+    return {
+      error:
+        "Add at least one property photograph before submitting this listing for agency review.",
+    };
   }
 
   let updated: Array<{ id: string }> = [];
@@ -65,27 +114,16 @@ export async function submitPropertyForReview(formData: FormData) {
       },
     );
   } catch {
-    redirect(
-      propertyMessage(
-        propertyId,
-        "The hostel could not be submitted for review. Please try again.",
-      ),
-    );
+    return {
+      error: "The hostel could not be submitted for review. Please try again.",
+    };
   }
 
   if (updated.length === 0) {
-    redirect(
-      propertyMessage(
-        propertyId,
-        "The hostel is no longer available for submission.",
-      ),
-    );
+    return { error: "The hostel is no longer available for submission." };
   }
 
   redirect(
-    propertyMessage(
-      propertyId,
-      "Hostel submitted to De Crown Agency for review.",
-    ),
+    `/provider/properties/${encodeURIComponent(propertyId)}?message=${encodeURIComponent("Hostel submitted to De Crown Agency for review.")}`,
   );
 }

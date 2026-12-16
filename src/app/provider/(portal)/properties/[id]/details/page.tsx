@@ -1,13 +1,23 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
 import { savePropertyDetails } from "@/app/provider/properties/details-actions";
+import ActionStateForm from "@/components/provider/ActionStateForm";
+import AmenitySelector from "@/components/provider/AmenitySelector";
 import PropertyDetailPhotoManager from "@/components/provider/PropertyDetailPhotoManager";
+import PropertyRegistrationSteps from "@/components/provider/PropertyRegistrationSteps";
+import PropertySubmissionProgress from "@/components/provider/PropertySubmissionProgress";
+import RequiredFeeFields from "@/components/provider/RequiredFeeFields";
 import ActionSubmitButton from "@/components/ui/ActionSubmitButton";
 import PageHeader from "@/components/portal/PageHeader";
+import PortalLoading from "@/components/portal/PortalLoading";
 import { requireLandlord } from "@/lib/data/landlord-auth";
 import { getEditableProviderProperty } from "@/lib/data/provider-properties";
-import { getPropertyDetailsSubmissions } from "@/lib/data/property-details";
+import {
+  getLandlordPropertyDetailReviewHistory,
+  getPropertyDetailsSubmissions,
+} from "@/lib/data/property-details";
 import { getAmenities } from "@/lib/data/amenities";
 
 interface PropertyDetailsPageProps {
@@ -33,7 +43,7 @@ function statusStyle(status: string) {
   return "border-[var(--portal-line)] bg-white text-[var(--portal-muted)]";
 }
 
-export default async function PropertyDetailsPage({
+async function PropertyDetailsContent({
   params,
   searchParams,
 }: PropertyDetailsPageProps) {
@@ -52,6 +62,8 @@ export default async function PropertyDetailsPage({
     notFound();
   }
 
+  const reviewHistoryResult =
+    await getLandlordPropertyDetailReviewHistory(property.id);
   const submissions =
     submissionsResult.status === "available"
       ? submissionsResult.submissions
@@ -75,152 +87,120 @@ export default async function PropertyDetailsPage({
   const connectivityDetails = source?.connectivity_details ?? "";
   const selectedAmenityIds =
     source?.amenity_ids ?? property.property_amenities.map((item) => item.amenity_id);
+  const latestAmenityNames = amenities
+    .filter((amenity) => latest?.amenity_ids.includes(amenity.id))
+    .map((amenity) => amenity.name);
+  const primaryRoomType = property.room_types[0];
+  const proposedRoomTypeName =
+    source?.proposed_room_type_name || primaryRoomType?.name || "";
+  const proposedAnnualRent =
+    source?.proposed_annual_rent ?? primaryRoomType?.annual_rent ?? null;
+  const proposedFees =
+    source?.proposed_required_fees ??
+    primaryRoomType?.property_fees
+      .filter((fee) => fee.required)
+      .map((fee) => ({ label: fee.label, amount: Number(fee.amount) })) ??
+    [];
   const initialPhotoPaths = activeDraft?.photo_paths ?? [];
   const existingPhotoCount = property.property_images.length;
-  const canEdit = !isPending && !isPublishingPhotos;
+  const isRegistration = property.publication_status === "draft" && activeDraft?.status === "draft" &&
+    !activeDraft.reviewed_at && submissionsResult.status === "available" && submissionsResult.roomCountAvailable;
 
-  return (
-    <div className="space-y-6">
-      <Link
-        href={`/provider/properties/${encodeURIComponent(property.id)}`}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--portal-muted)] transition hover:text-[var(--portal-navy)]"
-      >
-        <span aria-hidden="true">←</span> Back to {property.name}
-      </Link>
-
-      <PageHeader
-        eyebrow="Property dossier"
-        title="Details & amenities"
-        description="Propose the information students need to understand the hostel. De Crown Agency reviews all changes before approved details are applied."
-      />
-
-      {query.message ? (
-        <p
-          role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
-        >
-          {query.message}
-        </p>
-      ) : null}
-      {query.error ? (
-        <p
-          role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          {query.error}
-        </p>
-      ) : null}
-
-      {submissionsResult.status === "unavailable" ? (
-        <section
-          role="alert"
-          className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950"
-        >
-          <h2 className="font-semibold">Property details are not configured yet</h2>
-          <p className="mt-1">
-            The database migration for reviewed property details has not been
-            applied or the schema cache has not refreshed. Contact De Crown
-            Agency. No property data was changed.
-          </p>
-        </section>
-      ) : (
-        <>
-          {latest ? (
-            <section
-              aria-label="Latest agency review"
-              className="grid gap-4 rounded-2xl border border-[var(--portal-line)] bg-white p-5 sm:grid-cols-[1fr_auto]"
-            >
-              <div>
-                <p className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-[var(--portal-orange)]">
-                  Latest submission
-                </p>
-                <h2 className="mt-1 font-serif text-xl font-semibold text-[var(--portal-navy)]">
-                  {statusLabels[latest.status] ?? latest.status}
-                </h2>
-                {latest.feedback ? (
-                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--portal-muted)]">
-                    Agency feedback: {latest.feedback}
-                  </p>
-                ) : (
-                  <p className="mt-2 text-sm text-[var(--portal-muted)]">
-                    {isPending
-                      ? "Your details are with De Crown Agency for review."
-                      : isPublishingPhotos
-                        ? "Your details are approved. The agency is completing photo publication."
-                      : latest.status === "approved"
-                        ? "These details have been approved by De Crown Agency."
-                        : "Save your edits as a draft or send them for review."}
-                  </p>
-                )}
-              </div>
-              <span
-                className={`inline-flex h-fit items-center rounded-full border px-3 py-1.5 text-xs font-semibold ${statusStyle(
-                  latest.status,
-                )}`}
-              >
-                {statusLabels[latest.status] ?? latest.status}
-              </span>
-            </section>
-          ) : null}
-
-          {isPublishingPhotos ? (
-            <section role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
-              Your details are approved, but the photos are still being published.
-              De Crown Agency must complete publication before you can start another submission.
-            </section>
-          ) : isPending ? (
-            <section className="rounded-2xl border border-[var(--portal-line)] bg-white p-5">
-              <p className="text-sm leading-6 text-[var(--portal-muted)]">
-                You can make corrections after the agency requests changes.
-                Approved property details remain the public version while this
-                submission is under review.
-              </p>
-              <dl className="mt-5 grid gap-4 sm:grid-cols-2">
-                {[
-                  ["Description", latest.description],
-                  ["Facilities", latest.facility_notes],
-                  ["Security", latest.security_details],
-                  ["Utilities", latest.utility_details],
-                  ["Connectivity", latest.connectivity_details],
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-xl bg-[var(--portal-paper)] p-4">
-                    <dt className="text-xs font-bold uppercase tracking-wide text-[var(--portal-muted)]">
-                      {label}
-                    </dt>
-                    <dd className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--portal-ink)]">
-                      {value || "Not provided"}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ) : (
-            <form action={savePropertyDetails} className="space-y-5">
-              <input type="hidden" name="propertyId" value={property.id} />
-              {activeDraft ? (
-                <input
-                  type="hidden"
-                  name="submissionId"
-                  value={activeDraft.id}
-                />
-              ) : null}
-
-              <section className="rounded-2xl border border-[var(--portal-line)] bg-white p-5 sm:p-7">
+  const draftFields = <><input type="hidden" name="propertyId" value={property.id} />{activeDraft ? <input type="hidden" name="submissionId" value={activeDraft.id} /> : null}</>;
+  const proposalFields = (
+    <section className="border-y border-[var(--portal-line)] py-6">
                 <div className="flex flex-col gap-2 border-b border-[var(--portal-line)] pb-5 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <p className="text-[0.65rem] font-bold uppercase tracking-[0.14em] text-[var(--portal-orange)]">
                       {property.name}
                     </p>
                     <h2 className="mt-1 font-serif text-2xl font-semibold text-[var(--portal-navy)]">
-                      Tell the story of this hostel
+                      Property information for review
                     </h2>
                   </div>
                   <p className="text-xs text-[var(--portal-muted)]">
-                    Agency approval is required for every change.
+                    Updates go to De Crown Agency.
                   </p>
                 </div>
 
                 <div className="mt-6 grid gap-5">
+                  <section className="border-y border-[var(--portal-line)] py-5">
+                    <h3 className="font-serif text-lg font-semibold text-[var(--portal-navy)]">
+                      Physical room count
+                    </h3>
+                    <p
+                      id="reported-physical-room-count-help"
+                      className="mt-1 text-xs leading-5 text-[var(--portal-muted)]"
+                    >
+                      Enter the number of actual physical rooms in the property,
+                      not room types or bedspaces. This landlord-reported count
+                      is for agency review; it does not create inventory or set
+                      availability.
+                    </p>
+                    <label className="mt-4 block max-w-sm">
+                      <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
+                        Total physical rooms in this property
+                      </span>
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        max="2147483647"
+                        step="1"
+                        inputMode="numeric"
+                        name="reportedPhysicalRoomCount"
+                        defaultValue={source?.reported_physical_room_count ?? ""}
+                        aria-describedby="reported-physical-room-count-help"
+                        className="w-full rounded-xl border border-[var(--portal-line)] bg-white px-3.5 py-3 text-sm text-[var(--portal-ink)] outline-none focus:border-[var(--portal-navy)]"
+                      />
+                    </label>
+                  </section>
+
+                  <section className="border-y border-[var(--portal-line)] py-5">
+                    <h3 className="font-serif text-lg font-semibold text-[var(--portal-navy)]">
+                      Room type and rent proposal
+                    </h3>
+                    <p className="mt-1 text-xs leading-5 text-[var(--portal-muted)]">
+                      A room type is a category, not an individual room or
+                      bedspace. De Crown Agency reviews the proposed details and
+                      controls official inventory, availability, and allocation.
+                    </p>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      <label>
+                        <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
+                          Room type
+                        </span>
+                        <input
+                          required
+                          minLength={2}
+                          maxLength={120}
+                          name="roomTypeName"
+                          defaultValue={proposedRoomTypeName}
+                          placeholder="Self-contained room"
+                          className="w-full rounded-xl border border-[var(--portal-line)] bg-white px-3.5 py-3 text-sm text-[var(--portal-ink)] outline-none focus:border-[var(--portal-navy)]"
+                        />
+                      </label>
+                      <label>
+                        <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
+                          Proposed annual rent (₦)
+                        </span>
+                        <input
+                          required
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          name="annualRent"
+                          defaultValue={proposedAnnualRent ?? ""}
+                          placeholder="250000"
+                          className="w-full rounded-xl border border-[var(--portal-line)] bg-white px-3.5 py-3 text-sm text-[var(--portal-ink)] outline-none focus:border-[var(--portal-navy)]"
+                        />
+                      </label>
+                    </div>
+                    <div className="mt-5 border-t border-[var(--portal-line)] pt-4">
+                      <RequiredFeeFields initialFees={proposedFees} />
+                    </div>
+                  </section>
+
                   <label>
                     <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
                       Property description
@@ -237,62 +217,10 @@ export default async function PropertyDetailsPage({
                     </span>
                   </label>
 
-                  <fieldset>
-                    <legend className="text-sm font-semibold text-[var(--portal-ink)]">
-                      Facilities and amenities
-                    </legend>
-                    <p className="mt-1 text-xs leading-5 text-[var(--portal-muted)]">
-                      Select the facilities available at the hostel. De Crown
-                      Agency confirms selections before they appear publicly.
-                    </p>
-                    {amenities.length === 0 ? (
-                      <p className="mt-3 rounded-xl bg-[var(--portal-paper)] p-4 text-sm text-[var(--portal-muted)]">
-                        No amenity options are configured yet. Add facility
-                        notes below for now.
-                      </p>
-                    ) : (
-                      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        {Object.entries(
-                          amenities.reduce<Record<string, typeof amenities>>(
-                            (groups, amenity) => {
-                              const category = amenity.category || "General";
-                              (groups[category] ??= []).push(amenity);
-                              return groups;
-                            },
-                            {},
-                          ),
-                        ).map(([category, items]) => (
-                          <fieldset
-                            key={category}
-                            className="rounded-xl border border-[var(--portal-line)] p-4"
-                          >
-                            <legend className="px-1 text-xs font-bold capitalize text-[var(--portal-navy)]">
-                              {category.replaceAll("_", " ")}
-                            </legend>
-                            <div className="mt-1 space-y-2">
-                              {items.map((amenity) => (
-                                <label
-                                  key={amenity.id}
-                                  className="flex items-start gap-2.5 text-sm text-[var(--portal-ink)]"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    name="amenityIds"
-                                    value={amenity.id}
-                                    defaultChecked={selectedAmenityIds.includes(
-                                      amenity.id,
-                                    )}
-                                    className="mt-0.5 h-4 w-4 rounded border-[var(--portal-line)] accent-[var(--portal-navy)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--portal-navy)]"
-                                  />
-                                  {amenity.name}
-                                </label>
-                              ))}
-                            </div>
-                          </fieldset>
-                        ))}
-                      </div>
-                    )}
-                  </fieldset>
+                  <AmenitySelector
+                    amenities={amenities}
+                    selectedIds={selectedAmenityIds}
+                  />
 
                   <label>
                     <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
@@ -346,13 +274,14 @@ export default async function PropertyDetailsPage({
                   </div>
                 </div>
               </section>
-
-              {activeDraft ? (
+  );
+  const photoControls = activeDraft ? (
                 <PropertyDetailPhotoManager
                   propertyId={property.id}
                   submissionId={activeDraft.id}
                   initialPaths={initialPhotoPaths}
                   existingPhotoCount={existingPhotoCount}
+                  uploadOnSelect={isRegistration}
                 />
               ) : latest?.status === "rejected" ? (
                 <p className="rounded-xl border border-[var(--portal-line)] bg-white px-4 py-3 text-sm leading-6 text-[var(--portal-muted)]">
@@ -364,14 +293,9 @@ export default async function PropertyDetailsPage({
                   Save a draft to add photographs. New photos stay unpublished
                   until the agency approves this submission.
                 </section>
-              )}
-
-              <div className="flex flex-col gap-3 border-t border-[var(--portal-line)] pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="max-w-2xl text-xs leading-5 text-[var(--portal-muted)]">
-                  Saving a draft does not change the live property. Submitting
-                  sends all proposed details and photos to De Crown Agency.
-                </p>
-                <div className="flex flex-col gap-2 sm:flex-row">
+              );
+  const draftActions = (
+    <div className="flex flex-col gap-2 sm:flex-row">
                   <ActionSubmitButton
                     name="intent"
                     value="save"
@@ -386,15 +310,267 @@ export default async function PropertyDetailsPage({
                     pendingText="Submitting for review…"
                     className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--portal-navy)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--portal-blue)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--portal-navy)]"
                   >
-                    Submit for agency review
+                    Submit details for review
                   </ActionSubmitButton>
                 </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <Link
+        href={`/provider/properties/${encodeURIComponent(property.id)}`}
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--portal-muted)] transition hover:text-[var(--portal-navy)]"
+      >
+        <span aria-hidden="true">←</span> Back to {property.name}
+      </Link>
+
+      <PageHeader
+        title={isRegistration ? "Finish registering " + property.name : "Details and photos"}
+        description={isRegistration ? "Your information is saved. Add photos and review the draft before sending it." : "Manage the information and photographs submitted to De Crown Agency."}
+      />
+
+      {query.message ? (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          {query.message}
+        </p>
+      ) : null}
+      {query.error ? (
+        <p
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {query.error}
+        </p>
+      ) : null}
+
+      {!isRegistration ? <PropertySubmissionProgress
+        propertyId={property.id}
+        description={property.description}
+        current="details"
+        detailStatus={
+          submissionsResult.status === "available"
+            ? latest?.status ?? null
+            : undefined
+        }
+        photoCount={property.property_images.length}
+        photoPublicationPending={isPublishingPhotos}
+        publicationStatus={property.publication_status}
+        verificationStatus={property.verification_status}
+        roomTypeCount={property.room_types.length}
+      /> : null}
+
+      {submissionsResult.status === "unavailable" ? (
+        <section
+          role="alert"
+          className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950"
+        >
+          <h2 className="font-semibold">Property details are temporarily unavailable</h2>
+          <p className="mt-1">
+            Check again later or contact De Crown Agency for assistance.
+          </p>
+        </section>
+      ) : (
+        <>
+          {!submissionsResult.roomCountAvailable ? (
+            <section role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-950">
+              <h2 className="font-semibold">Property detail editing is temporarily unavailable</h2>
+              <p className="mt-1">
+                You can still view the existing details. Contact De Crown Agency
+                if you need to update the room count.
+              </p>
+            </section>
+          ) : null}
+          {latest ? (
+            <section
+              aria-label="Latest agency review"
+              className="grid gap-4 border-l-4 border-[var(--portal-orange)] bg-white py-4 pl-5 pr-4 sm:grid-cols-[1fr_auto] sm:items-start"
+            >
+              <div>
+                <h2 className="mt-1 font-serif text-2xl font-semibold text-[var(--portal-navy)]">
+                  Details review
+                </h2>
+                {latest.feedback ? (
+                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--portal-muted)]">
+                    Agency feedback: {latest.feedback}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-sm text-[var(--portal-muted)]">
+                    {isPending
+                      ? "Your details are with De Crown Agency for review."
+                      : isPublishingPhotos
+                        ? "Your details are approved. The agency is completing photo publication."
+                      : latest.status === "approved"
+                        ? "These details have been approved by De Crown Agency."
+                        : "Save your edits as a draft or send them for review."}
+                  </p>
+                )}
               </div>
-            </form>
+              <span
+                className={`inline-flex h-fit items-center rounded-full border px-3 py-1.5 text-xs font-semibold ${statusStyle(
+                  latest.status,
+                )}`}
+              >
+                {statusLabels[latest.status] ?? latest.status}
+              </span>
+            </section>
+          ) : null}
+
+          {latest && !activeDraft && latest.photo_paths.length > 0 ? (
+            <PropertyDetailPhotoManager
+              propertyId={property.id}
+              submissionId={latest.id}
+              initialPaths={latest.photo_paths}
+              existingPhotoCount={property.property_images.length}
+              readOnly
+            />
+          ) : null}
+
+          {isPublishingPhotos ? (
+            <section role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+              Your details are approved, but the photos are still being published.
+              De Crown Agency must complete publication before you can start another submission.
+            </section>
+          ) : isPending ? (
+            <section className="border-y border-[var(--portal-line)] py-5">
+              <h2 className="font-serif text-xl font-semibold text-[var(--portal-navy)]">
+                Submitted for review
+              </h2>
+              <p className="text-sm leading-6 text-[var(--portal-muted)]">
+                You can make corrections after the agency requests changes.
+                Approved property details remain the public version while this
+                submission is under review.
+              </p>
+              <dl className="mt-5 grid gap-x-8 sm:grid-cols-2">
+                {[
+                  ["Description", latest.description],
+                  [
+                    "Landlord-reported total physical rooms",
+                    latest.reported_physical_room_count === undefined
+                      ? "Unavailable until the room-count database update is configured"
+                      : latest.reported_physical_room_count === null
+                      ? "Not provided"
+                      : `${latest.reported_physical_room_count.toLocaleString("en-NG")} (reported for agency review)`,
+                  ],
+                  [
+                    "Room type proposal",
+                    latest.proposed_room_type_name || "Not provided",
+                  ],
+                  [
+                    "Proposed annual rent",
+                    latest.proposed_annual_rent === null
+                      ? "Not provided"
+                      : `₦${Number(latest.proposed_annual_rent).toLocaleString("en-NG")}`,
+                  ],
+                  [
+                    "Required fees",
+                    latest.proposed_required_fees.length
+                      ? latest.proposed_required_fees
+                          .map((fee) => `${fee.label}: ₦${Number(fee.amount).toLocaleString("en-NG")}`)
+                          .join(" · ")
+                      : "None provided",
+                  ],
+                  [
+                    "Amenities",
+                    latestAmenityNames.length
+                      ? latestAmenityNames.join(", ")
+                      : "None selected",
+                  ],
+                  ["Facilities", latest.facility_notes],
+                  ["Security", latest.security_details],
+                  ["Utilities", latest.utility_details],
+                  ["Connectivity", latest.connectivity_details],
+                ].map(([label, value]) => (
+                  <div key={label} className="border-b border-[var(--portal-line)] py-3.5">
+                    <dt className="text-xs font-bold uppercase tracking-wide text-[var(--portal-muted)]">
+                      {label}
+                    </dt>
+                    <dd className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--portal-ink)]">
+                      {value || "Not provided"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ) : (
+            isRegistration ? (
+              <PropertyRegistrationSteps action={savePropertyDetails} startAt={4} fields={draftFields} steps={[
+                { title: "Add property photos", description: "Include at least one photo for the final listing. The agency reviews these photos with your details.", content: photoControls },
+                { title: "Review and send your details", content: (
+                  <div className="space-y-4">
+                    <dl className="divide-y divide-[var(--portal-line)] rounded-lg border border-[var(--portal-line)] px-4">
+                      {[
+                        ["Property", property.name], ["Location", property.area], ["Reported rooms", activeDraft?.reported_physical_room_count ?? "Unavailable"], ["Proposed room type", proposedRoomTypeName], ["Proposed annual rent", proposedAnnualRent == null ? "Unavailable" : "NGN " + Number(proposedAnnualRent).toLocaleString("en-NG")],
+                      ].map(([label, value]) => <div key={label} className="grid grid-cols-2 gap-3 py-2.5 text-sm"><dt className="text-[var(--portal-muted)]">{label}</dt><dd>{value}</dd></div>)}
+                    </dl>
+                    <details className="rounded-lg border border-[var(--portal-line)] px-4 py-3">
+                      <summary className="cursor-pointer text-sm font-semibold text-[var(--portal-navy)]">Check or edit saved details and amenities</summary>
+                      {proposalFields}
+                    </details>
+                    <p className="text-sm leading-6 text-[var(--portal-muted)]">This sends your details and photos for review. Once they are approved, return to the property to send the listing for publication review.</p>
+                  </div>
+                ) },
+              ]} actions={draftActions} />
+            ) : (
+              <ActionStateForm action={savePropertyDetails} preventPendingPhotoChanges className="space-y-6">
+                <fieldset disabled={!submissionsResult.roomCountAvailable} className="space-y-6">
+                  {draftFields}
+                  {proposalFields}
+                  {photoControls}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--portal-line)] pt-4">
+                    <p className="text-sm text-[var(--portal-muted)]">Sending the details starts an agency review.</p>
+                    {draftActions}
+                  </div>
+                </fieldset>
+              </ActionStateForm>
+            )
           )}
 
+          {reviewHistoryResult.status === "unavailable" ? (
+            <p
+              role="status"
+              className="border-t border-[var(--portal-line)] pt-4 text-sm leading-6 text-[var(--portal-muted)]"
+            >
+              Detailed review history is not available until the landlord review
+              history database function is configured.
+            </p>
+          ) : reviewHistoryResult.events.length > 0 ? (
+            <section className="border-t border-[var(--portal-line)] pt-5">
+              <h2 className="font-serif text-xl font-semibold text-[var(--portal-navy)]">
+                Review decisions and feedback
+              </h2>
+              <ol className="mt-4 divide-y divide-[var(--portal-line)]">
+                {reviewHistoryResult.events.map((event) => (
+                  <li
+                    key={event.id}
+                    className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--portal-ink)]">
+                        {statusLabels[event.decision] ?? event.decision}
+                      </p>
+                      {event.notes ? (
+                        <p className="mt-1 whitespace-pre-line text-sm leading-6 text-[var(--portal-muted)]">
+                          {event.notes}
+                        </p>
+                      ) : null}
+                    </div>
+                    <time
+                      dateTime={event.created_at}
+                      className="shrink-0 text-xs text-[var(--portal-muted)]"
+                    >
+                      {new Date(event.created_at).toLocaleString("en-NG")}
+                    </time>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+
           {submissions.length > 1 ? (
-            <section className="rounded-2xl border border-[var(--portal-line)] bg-white p-5">
+            <section className="border-t border-[var(--portal-line)] pt-5">
               <h2 className="font-serif text-xl font-semibold text-[var(--portal-navy)]">
                 Previous submissions
               </h2>
@@ -406,6 +582,11 @@ export default async function PropertyDetailsPage({
                   >
                     <span className="text-sm font-medium text-[var(--portal-ink)]">
                       {statusLabels[submission.status] ?? submission.status}
+                      {submission.feedback ? (
+                        <span className="mt-1 block whitespace-pre-line text-sm font-normal leading-5 text-[var(--portal-muted)]">
+                          Agency feedback: {submission.feedback}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="text-xs text-[var(--portal-muted)]">
                       Updated {new Date(submission.updated_at).toLocaleDateString("en-NG")}
@@ -418,19 +599,14 @@ export default async function PropertyDetailsPage({
         </>
       )}
 
-      {canEdit && ["draft", "rejected"].includes(property.publication_status) ? (
-        <p className="text-xs leading-5 text-[var(--portal-muted)]">
-          Hostel photographs can also be added from{" "}
-          <Link
-            href={`/provider/properties/${encodeURIComponent(property.id)}/images`}
-            className="font-semibold underline underline-offset-2"
-          >
-            the photo manager
-          </Link>
-          . Those initial listing photos remain unpublished until the hostel is
-          approved.
-        </p>
-      ) : null}
     </div>
+  );
+}
+
+export default function PropertyDetailsPage(props: PropertyDetailsPageProps) {
+  return (
+    <Suspense fallback={<PortalLoading />}>
+      <PropertyDetailsContent {...props} />
+    </Suspense>
   );
 }

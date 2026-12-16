@@ -7,17 +7,25 @@ import {
   rescheduleStudentInspection,
 } from "@/app/account/inspection-actions";
 import { updateStudentProfile } from "@/app/account/profile-actions";
-import { startAccommodationPayment } from "@/app/payments/actions";
+import { signOut } from "@/app/auth/actions";
+import StudentAccountOverview from "@/components/account/StudentAccountOverview";
+import StudentBookingList from "@/components/account/StudentBookingList";
+import StudentPaymentAttempts from "@/components/account/StudentPaymentAttempts";
 import ActionSubmitButton from "@/components/ui/ActionSubmitButton";
 import SavePropertyButton from "@/components/property/SavePropertyButton";
-import { getCurrentAccount } from "@/lib/data/account";
+import type { getCurrentAccount } from "@/lib/data/account";
 import {
   getStudentPayments,
   type AccommodationPayment,
 } from "@/lib/data/accommodation-payments";
 import { getStudentDashboardData } from "@/lib/data/student-dashboard";
+import { getStudentSupportRequests } from "@/lib/data/student-support";
+import { getStudentExactRoomBookings } from "@/lib/data/room-bookings";
+import { getStudentCheckouts } from "@/lib/data/exact-room-checkouts";
 import { getUniversities } from "@/lib/data/universities";
 import { propertyImagePublicUrl } from "@/lib/property-images";
+import SavedHomesCompareContent from "@/components/account/SavedHomesCompareContent";
+import { safeNextPath } from "@/lib/supabase/auth-shared";
 
 const currencyFormatter = new Intl.NumberFormat("en-NG", {
   style: "currency",
@@ -29,11 +37,28 @@ function statusLabel(value: string) {
   return value.replaceAll("_", " ");
 }
 
+export type StudentAccountSection =
+  | "overview"
+  | "bookings"
+  | "application"
+  | "payments"
+  | "compare"
+  | "inspections"
+  | "profile";
+
 interface StudentAccountContentProps {
-  searchParams: Promise<{
-    error?: string;
-    message?: string;
-  }>;
+  user: NonNullable<
+    Awaited<ReturnType<typeof getCurrentAccount>>["user"]
+  >;
+  profile: Awaited<ReturnType<typeof getCurrentAccount>>["profile"];
+  section: StudentAccountSection;
+  searchParams?: Promise<StudentAccountSearchParams>;
+}
+
+interface StudentAccountSearchParams {
+  error?: string;
+  message?: string;
+  next?: string;
 }
 
 function lagosToday() {
@@ -45,17 +70,29 @@ function lagosToday() {
   }).format(new Date());
 }
 
+const accountSections: Array<{
+  href: string;
+  label: string;
+  id: StudentAccountSection;
+}> = [
+  { href: "/account", label: "Overview", id: "overview" },
+  { href: "/account/bookings", label: "Bookings", id: "bookings" },
+  { href: "/account/compare", label: "Saved homes", id: "compare" },
+  { href: "/account/inspections", label: "Inspections", id: "inspections" },
+  { href: "/account/payments", label: "Payments", id: "payments" },
+  { href: "/account/profile", label: "Profile & support", id: "profile" },
+  { href: "/account/application", label: "Application", id: "application" },
+];
+
 export default async function StudentAccountContent({
+  user,
+  profile,
+  section,
   searchParams,
 }: StudentAccountContentProps) {
-  const [{ user, profile }, query] = await Promise.all([
-    getCurrentAccount(),
-    searchParams,
-  ]);
-
-  if (!user) {
-    redirect("/login?next=/account");
-  }
+  const searchParamsPromise: Promise<StudentAccountSearchParams> =
+    searchParams ?? Promise.resolve({});
+  const query = await searchParamsPromise;
 
   if (profile?.role === "admin") {
     redirect("/admin/reviews");
@@ -65,14 +102,49 @@ export default async function StudentAccountContent({
     redirect("/list-property");
   }
 
-  const [{ savedHomes, inspections }, universities, payments] =
+  const [{ savedHomes, inspections }, universities, paymentResult, bookings, support, checkouts] =
     await Promise.all([
-      getStudentDashboardData(),
-      getUniversities(),
-      getStudentPayments().catch(() => [] as AccommodationPayment[]),
+      section === "overview" || section === "compare" || section === "inspections"
+        ? getStudentDashboardData()
+        : { savedHomes: [], inspections: [] },
+      section === "profile" || section === "application" ? getUniversities() : [],
+      (section === "payments" || section === "inspections"
+        ? getStudentPayments()
+        : Promise.resolve([]))
+        .then((payments) => ({ status: "available" as const, payments }))
+        .catch((error: unknown) => {
+          console.error("Historical student payments could not be loaded.", {
+            code: error instanceof Error ? error.message.match(/"code"\s*:\s*"([^"]+)"/)?.[1] ?? "unknown" : "unknown",
+          });
+          return { status: "unavailable" as const, payments: [] as AccommodationPayment[] };
+        }),
+      section === "overview" || section === "bookings" || section === "payments"
+        ? getStudentExactRoomBookings()
+        : { status: "available" as const, bookings: [] },
+      section === "overview"
+        ? getStudentSupportRequests(user.id).catch(() => ({ status: "unavailable" as const }))
+        : undefined,
+      section === "payments" ? getStudentCheckouts() : { status: "available" as const, checkouts: [] },
     ]);
+  const payments = paymentResult.payments;
   const displayName =
-    profile?.full_name ?? user.user_metadata?.full_name ?? "Student";
+    profile?.full_name?.trim() || user.user_metadata?.full_name?.trim() || "Student";
+  const bookingReturnHref =
+    query.next?.startsWith("/book?") &&
+    safeNextPath(query.next) === query.next
+      ? query.next
+      : null;
+  const profileReturnTo = bookingReturnHref
+    ? `/account/profile?next=${encodeURIComponent(bookingReturnHref)}`
+    : "/account/profile";
+  const accountInitials =
+    displayName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? "")
+      .join("")
+      .toUpperCase() || "DC";
 
   const paymentsByInspection = new Map<string, AccommodationPayment[]>();
 
@@ -82,30 +154,177 @@ export default async function StudentAccountContent({
     paymentsByInspection.set(payment.inspection_request_id, existing);
   }
 
-  const paidPayments = payments.filter((payment) => payment.status === "paid");
+  const currentSection = accountSections.find((item) => item.id === section)!;
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-12 lg:px-8 lg:py-16">
-      <div className="rounded-3xl bg-[var(--forest)] p-7 text-white sm:p-9">
-        <p className="text-sm font-bold uppercase tracking-wide text-[var(--gold)]">
-          Student portal
-        </p>
-        <h1 className="mt-3 text-4xl font-bold tracking-tight">
-          Welcome, {displayName}.
-        </h1>
-        <p className="mt-4 max-w-2xl leading-7 text-white/70">
-          Keep the homes you are considering, your inspection activity, and
-          accommodation payments in one place. A completed inspection followed by
-          a verified payment is what secures a room; requesting an inspection
-          alone does not create a tenancy.
-        </p>
-        <Link
-          href="/explore"
-          className="mt-6 inline-flex rounded-xl bg-white px-5 py-3 text-sm font-bold text-[var(--forest)]"
+    <div className="tenant-workspace min-h-screen">
+      <a className="skip-to-content" href="#student-content">Skip to content</a>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-[var(--midnight)] text-white min-[1200px]:flex">
+        <div className="border-b border-white/20 px-5 pb-5 pt-6">
+          <Link href="/account" className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-md bg-[#f2c572] text-xs font-black tracking-wide text-[#102a56]">
+              DC
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate font-serif text-base font-semibold">
+                De Crown Cottage
+              </span>
+              <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-[0.16em] text-white/75">
+                Tenant portal
+              </span>
+            </span>
+          </Link>
+          <div className="mt-5 flex items-center gap-3 rounded-lg border border-white/20 bg-white/10 p-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-xs font-bold text-[#102a56]">
+              {accountInitials}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-semibold">
+                {displayName}
+              </span>
+              <span className="block truncate text-[11px] text-white/75">
+                {user.email}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <nav
+          aria-label="Student dashboard sections"
+          className="portal-scroll flex-1 space-y-1 overflow-y-auto px-3 py-4"
         >
-          Explore accommodation
-        </Link>
-      </div>
+          {accountSections.map(({ href, label, id }) => (
+            <Link
+              key={id}
+              href={href}
+              aria-current={section === id ? "page" : undefined}
+              className={`block rounded-md border-l-2 px-3 py-2.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e8622c] ${
+                section === id
+                  ? "border-[#f2c572] bg-white text-[#102a56]"
+                  : "border-transparent text-white/85 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="border-t border-white/20 p-4">
+          <div className="flex items-center gap-2">
+            <Link
+              href="/explore"
+              className="flex-1 rounded-md border border-white/35 px-3 py-2.5 text-center text-sm font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              Explore
+            </Link>
+            <form action={signOut} className="flex-1">
+              <button
+                type="submit"
+                className="w-full rounded-md border border-white/35 px-3 py-2.5 text-sm font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                Sign out
+              </button>
+            </form>
+          </div>
+        </div>
+      </aside>
+
+      <div className="min-[1200px]:pl-64">
+        <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-3 border-b border-[#dce3ec] bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <details className="relative min-[1200px]:hidden">
+              <summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md border border-[#e2dccf] bg-white text-[#102a56] [&::-webkit-details-marker]:hidden">
+                <span className="sr-only">Open student dashboard navigation</span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  className="size-5"
+                >
+                  <path d="M4 7h16M4 12h16M4 17h16" />
+                </svg>
+              </summary>
+              <nav
+                aria-label="Student dashboard sections"
+                className="navigation-popover absolute left-0 top-full z-50 mt-2 w-[min(18rem,calc(100vw-2rem))] rounded-lg border border-[#e2dccf] bg-white p-2 shadow-lg"
+              >
+                {accountSections.map(({ href, label, id }) => (
+                  <Link
+                    key={id}
+                    href={href}
+                    aria-current={section === id ? "page" : undefined}
+                    className={`block px-3 py-3 text-sm font-medium hover:bg-[#f1e9dc]/70 ${
+                      section === id
+                        ? "bg-[#f1e9dc]/70 text-[#102a56]"
+                        : "text-[#102a56]"
+                    }`}
+                  >
+                    {label}
+                  </Link>
+                ))}
+                <Link
+                  href="/explore"
+                  className="block px-3 py-3 text-sm font-medium text-[#102a56] hover:bg-[#f1e9dc]/70"
+                >
+                  Explore homes
+                </Link>
+                <form action={signOut} className="border-t border-[#e2dccf] pt-2">
+                  <button
+                    type="submit"
+                    className="w-full px-3 py-3 text-left text-sm font-semibold text-[#102a56] hover:bg-[#f1e9dc]/70"
+                  >
+                    Sign out
+                  </button>
+                </form>
+              </nav>
+            </details>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[#102a56]">
+                Tenant portal
+              </p>
+              <p className="truncate text-xs text-[#5c6a7d]">{displayName}</p>
+            </div>
+          </div>
+          <Link
+            href="/explore"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-md bg-[var(--dark-blue)] px-3 sm:px-4 text-sm font-semibold text-white transition hover:bg-[#1a3a70] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e8622c]"
+          >
+            Explore homes
+          </Link>
+        </header>
+        <nav aria-label="Main student sections" className="grid grid-cols-2 border-b border-[var(--border)] bg-white px-2 min-[360px]:grid-cols-4 min-[1200px]:hidden">
+          {accountSections.slice(0, 4).map(({ href, label, id }) => (
+            <Link
+              key={id}
+              href={href}
+              aria-current={id === section ? "page" : undefined}
+              className="flex min-h-11 items-center justify-center border-b-2 border-transparent px-2 text-center text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper)] focus-visible:outline-2 focus-visible:outline-[var(--ink)] aria-[current=page]:border-[#e8622c] aria-[current=page]:bg-[var(--paper)] sm:text-sm"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+
+        <main id="student-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 xl:px-10 xl:py-10">
+          <div className="min-w-0">
+      {section === "overview" ? (
+        <StudentAccountOverview
+          name={displayName.split(/\s+/)[0]}
+          savedHomes={savedHomes}
+          inspections={inspections}
+          result={bookings}
+          support={support}
+        />
+      ) : (
+        <div className="rounded-xl border border-[var(--dc-line)] bg-[var(--dc-mist)] px-5 py-5 sm:px-7">
+          <h1 className="dc-display text-4xl text-[var(--ink)] sm:text-5xl">
+            {currentSection.label}
+          </h1>
+        </div>
+      )}
 
       {query.message ? (
         <div
@@ -124,63 +343,14 @@ export default async function StudentAccountContent({
         </div>
       ) : null}
 
-      <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-          <p className="text-sm font-bold text-[var(--forest)]">Saved homes</p>
-          <p className="mt-2 text-3xl font-bold text-[var(--forest)]">
-            {savedHomes.length}
-          </p>
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Properties you want to compare or revisit.
-          </p>
-        </section>
+      {section === "overview" || section === "bookings" ? (
+        <StudentBookingList result={bookings} preview={section === "overview"} />
+      ) : null}
 
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-          <p className="text-sm font-bold text-[var(--forest)]">
-            Inspection requests
-          </p>
-          <p className="mt-2 text-3xl font-bold text-[var(--forest)]">
-            {inspections.length}
-          </p>
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Requests and their latest status.
-          </p>
-        </section>
-
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-          <p className="text-sm font-bold text-[var(--forest)]">
-            Active inspections
-          </p>
-          <p className="mt-2 text-3xl font-bold text-[var(--forest)]">
-            {
-              inspections.filter(
-                (inspection) =>
-                  inspection.status === "requested" ||
-                  inspection.status === "confirmed",
-              ).length
-            }
-          </p>
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Visits awaiting a response or scheduled with a provider.
-          </p>
-        </section>
-
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
-          <p className="text-sm font-bold text-[var(--forest)]">
-            Verified payments
-          </p>
-          <p className="mt-2 text-3xl font-bold text-[var(--forest)]">
-            {paidPayments.length}
-          </p>
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Rooms secured through a completed Paystack payment.
-          </p>
-        </section>
-      </div>
-
+      {section === "profile" ? (
       <section
         id="profile"
-        className="mt-8 scroll-mt-24 rounded-3xl border border-[var(--border)] bg-white p-6 sm:p-8"
+        className="mt-8 scroll-mt-24 border-y border-[var(--border)] bg-white/70 px-5 py-7 sm:px-8"
       >
         <div className="max-w-2xl">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--emerald)]">
@@ -195,10 +365,20 @@ export default async function StudentAccountContent({
           </p>
         </div>
 
+        {bookingReturnHref ? (
+          <Link
+            href={bookingReturnHref}
+            className="mt-5 inline-flex text-sm font-semibold text-[var(--forest)] underline decoration-[#e8622c] underline-offset-4"
+          >
+            ← Return to your selected room
+          </Link>
+        ) : null}
+
         <form
           action={updateStudentProfile}
           className="mt-6 grid gap-4 md:grid-cols-2"
         >
+          <input type="hidden" name="returnTo" value={profileReturnTo} />
           <label className="block">
             <span className="mb-1.5 block text-sm font-semibold text-[var(--forest)]">
               Full name
@@ -269,16 +449,93 @@ export default async function StudentAccountContent({
             </ActionSubmitButton>
           </div>
         </form>
+        <p className="mt-5 text-sm text-[var(--muted)]">
+          Need help with your account?{" "}
+          <Link
+            href="/support"
+            className="font-semibold text-[var(--forest)] underline underline-offset-4"
+          >
+            Contact support
+          </Link>
+          .
+        </p>
       </section>
+      ) : null}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
+      {section === "application" ? (
+        <section className="mt-8 space-y-6">
+          <div
+            role="status"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-5 py-4 text-sm leading-6 text-amber-950"
+          >
+            <p className="font-bold">Applications are currently unavailable</p>
+            <p className="mt-1">You can still check room availability and create a room hold.</p>
+            <Link href="/book" className="mt-3 inline-flex min-h-11 items-center rounded-md bg-[var(--ink)] px-4 font-semibold text-white hover:bg-[var(--emerald)]">
+              Start a booking
+            </Link>
+          </div>
+
+          <section className="border-y border-[var(--border)] bg-white/70 p-5 sm:p-6">
+            <h3 className="text-lg font-bold text-[var(--forest)]">
+              Matched student profile
+            </h3>
+            <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <dt className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
+                  Student
+                </dt>
+                <dd className="mt-1 text-sm font-semibold text-[var(--forest)]">
+                  {displayName}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
+                  Email
+                </dt>
+                <dd className="mt-1 break-all text-sm font-semibold text-[var(--forest)]">
+                  {user.email}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
+                  Phone
+                </dt>
+                <dd className="mt-1 text-sm font-semibold text-[var(--forest)]">
+                  {profile?.phone || "Not provided"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">
+                  Institution
+                </dt>
+                <dd className="mt-1 text-sm font-semibold text-[var(--forest)]">
+                  {universities.find(
+                    (university) => university.id === profile?.university_id,
+                  )?.name ?? "Not selected"}
+                </dd>
+              </div>
+            </dl>
+            <Link
+              href="/account/profile"
+              className="mt-5 inline-flex min-h-10 items-center border border-[var(--border)] px-4 text-sm font-semibold text-[var(--forest)] hover:bg-[var(--cream)]"
+            >
+              Update profile details
+            </Link>
+          </section>
+
+        </section>
+      ) : null}
+
+      {section === "compare" || section === "inspections" ? (
+      <div className="mt-8">
+        {section === "compare" ? (
+        <section id="saved-homes" className="scroll-mt-24 border-y border-[var(--border)] bg-white/70 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 className="text-xl font-bold text-[var(--forest)]">Saved homes</h2>
             <div className="flex flex-wrap gap-3">
               {savedHomes.length >= 2 ? (
                 <Link
-                  href="/account/compare"
+                  href="#compare-homes"
                   className="text-sm font-bold text-[var(--forest)] underline decoration-[var(--gold)] decoration-2 underline-offset-4"
                 >
                   Compare saved
@@ -317,9 +574,6 @@ export default async function StudentAccountContent({
                   );
                 }
 
-                const availableRooms = room?.available_count ?? 0;
-                const totalRooms = room?.total_count ?? 0;
-
                 return (
                   <article
                     key={item.property_id}
@@ -334,6 +588,7 @@ export default async function StudentAccountContent({
                             fill
                             sizes="150px"
                             className="object-cover"
+                            unoptimized
                           />
                         ) : (
                           <div className="flex h-full min-h-36 items-center justify-center px-4 text-center text-xs font-semibold text-white/70">
@@ -379,16 +634,9 @@ export default async function StudentAccountContent({
                               <span className="rounded-full bg-white px-3 py-1.5 font-semibold text-[var(--forest)]">
                                 {room.name}
                               </span>
-                              <span className="rounded-full bg-white px-3 py-1.5 font-semibold text-[var(--forest)]">
-                                {availableRooms === 0
-                                  ? "Fully occupied"
-                                  : `${availableRooms} available`}
+                              <span className="bg-white px-3 py-1.5 font-medium text-[var(--muted)]">
+                                View the property to check room capacity
                               </span>
-                              {totalRooms > 0 ? (
-                                <span className="rounded-full bg-white px-3 py-1.5 font-semibold text-[var(--muted)]">
-                                  {totalRooms} total rooms
-                                </span>
-                              ) : null}
                             </div>
                           </>
                         ) : null}
@@ -416,8 +664,10 @@ export default async function StudentAccountContent({
             </div>
           )}
         </section>
+        ) : null}
 
-        <section className="rounded-3xl border border-[var(--border)] bg-white p-6">
+        {section === "inspections" ? (
+        <section id="inspections" className="scroll-mt-24 border-y border-[var(--border)] bg-white/70 p-5 sm:p-6">
           <h2 className="text-xl font-bold text-[var(--forest)]">
             Inspection activity
           </h2>
@@ -434,11 +684,6 @@ export default async function StudentAccountContent({
                   paymentsByInspection.get(item.id) ?? [];
                 const paidPayment = inspectionPayments.find(
                   (payment) => payment.status === "paid",
-                );
-                const pendingPayment = inspectionPayments.find(
-                  (payment) =>
-                    payment.status === "pending" &&
-                    Boolean(payment.checkout_url),
                 );
                 const latestPayment = inspectionPayments[0];
 
@@ -511,7 +756,7 @@ export default async function StudentAccountContent({
                                     paidPayment.paid_at,
                                   ).toLocaleDateString("en-NG")}`
                                 : ""}
-                              . This room is now secured for you.
+                              . This historical payment does not confirm an exact-room allocation.
                             </p>
                             <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[var(--forest)]">
                               Reference: {paidPayment.reference}
@@ -520,49 +765,17 @@ export default async function StudentAccountContent({
                         ) : (
                           <>
                             <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
-                              The visit is complete. Pay the annual rent and
-                              required fees through Paystack to secure the room.
-                              Payment is only released to the provider after the
-                              platform verifies the transaction.
+                              An inspection does not reserve a room. Select an
+                              exact physical room to continue your booking.
                             </p>
-
-                            {pendingPayment?.checkout_url ? (
-                              <a
-                                href={pendingPayment.checkout_url}
-                                className="mt-3 inline-flex rounded-xl bg-[var(--forest)] px-4 py-2.5 text-sm font-bold text-white"
-                              >
-                                Resume payment
-                              </a>
-                            ) : item.room_type_id ? (
-                              <form
-                                action={startAccommodationPayment}
-                                className="mt-3"
-                              >
-                                <input
-                                  type="hidden"
-                                  name="inspectionRequestId"
-                                  value={item.id}
-                                />
-                                <ActionSubmitButton
-                                  pendingText="Starting payment…"
-                                  className="rounded-xl bg-[var(--forest)] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[var(--emerald)]"
-                                >
-                                  Pay to secure this room
-                                </ActionSubmitButton>
-                              </form>
-                            ) : (
-                              <p className="mt-2 text-xs leading-5 text-amber-800">
-                                This inspection was made before room types were
-                                recorded. Contact the provider to confirm the
-                                room type before paying.
-                              </p>
-                            )}
-
-                            {latestPayment &&
-                            latestPayment.status !== "pending" ? (
+                            <Link href="/book" className="mt-3 inline-flex text-sm font-bold text-[var(--emerald)] underline">
+                              Select a physical room
+                            </Link>
+                            {latestPayment ? (
                               <p className="mt-2 text-xs capitalize text-[var(--muted)]">
-                                Last payment attempt:{" "}
+                                Historical payment attempt:{" "}
                                 {statusLabel(latestPayment.status)}
+                                {latestPayment.status === "pending" ? " · Contact support to resolve this payment." : ""}
                               </p>
                             ) : null}
                           </>
@@ -654,18 +867,27 @@ export default async function StudentAccountContent({
             </div>
           )}
         </section>
+        ) : null}
       </div>
+      ) : null}
 
-      <section className="mt-8 rounded-3xl border border-[var(--border)] bg-white p-6">
+      {section === "compare" ? (
+        <SavedHomesCompareContent savedHomes={savedHomes} />
+      ) : null}
+
+      {section === "payments" ? (
+      <section id="payments" className="mt-8 scroll-mt-24 border-y border-[var(--border)] bg-white/70 p-5 sm:p-6">
         <h2 className="text-xl font-bold text-[var(--forest)]">
           Payments and receipts
         </h2>
 
-        {payments.length === 0 ? (
+        {paymentResult.status === "unavailable" ? (
+          <p role="status" className="mt-5 text-sm leading-6 text-[var(--muted)]">
+            Historical payments are temporarily unavailable. Try again later.
+          </p>
+        ) : payments.length === 0 ? (
           <p className="mt-5 text-sm leading-6 text-[var(--muted)]">
-            You have not started any accommodation payment yet. Once an
-            inspection is completed, you can pay for the room you inspected from
-            the inspection activity above.
+            No historical inspection-linked payments are recorded.
           </p>
         ) : (
           <div className="mt-5 divide-y divide-[var(--border)]">
@@ -710,7 +932,13 @@ export default async function StudentAccountContent({
           </div>
         )}
       </section>
+      ) : null}
 
+      {section === "payments" ? <StudentPaymentAttempts result={bookings} checkouts={checkouts} /> : null}
+
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

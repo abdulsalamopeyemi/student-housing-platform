@@ -3,6 +3,24 @@
 This log records the student and admin portal improvements in the order they
 were implemented and committed.
 
+## Atomic listing review
+
+- Added `202612130001_atomic_listing_review.sql` to record provider verification
+  and listing approval/rejection with their audit events in one database
+  transaction. It narrowly permits the review operation through the existing
+  property-update guard.
+- Connected the admin actions to the new operation. They require the migration;
+  deploy the database change before deploying these actions.
+- Ran 23 rollback-only database checks covering permissions, review rules, and
+  audit failures against the confirmed development project
+  `vucekwajkvrlcxzpqolc`. Applied and recorded only this migration there.
+  The database tool labels this project production; the owner identified it as
+  development and explicitly approved the migration.
+
+No existing listings were approved or published. Other environments still
+require separate authorization, schema reconciliation, and testing before
+applying the migration. Do not apply an unreconciled migration chain.
+
 ## 1. Student portal foundation
 
 - Added authenticated student profile editing for name, phone number, and
@@ -80,6 +98,35 @@ updated in the dashboard. That setting cannot be changed from the repository.
 - Documented that the deployed schema has no reservation/tenancy/lease tables; a verified
   `accommodation_payments` record is the current room-securing record.
 - No database migrations were added in this phase.
+
+## 5. Agency property detail review
+
+- Extended the agency review dashboard to filter submitted applications by
+  pending, approved, changes-requested, and rejected status, with paging through
+  older submissions.
+- Added review-decision history with reviewer, timestamp, and feedback, while
+  retaining the current decision and approved-photo publication retry.
+- Kept staged photographs private and served them only through the
+  authenticated agency photo route; unapproved files are not published.
+- Reused the existing property-detail submission migration and review-event
+  table. The migration remains unapplied and requires the documented isolated
+  testing and policy reconciliation before production use.
+
+## 6. Landlord submission form restoration
+
+- Restored the original grouped amenity checklist, individual checkboxes, and
+  select-all/clear-all control without changing amenity catalogue records or
+  IDs.
+- Restored room-type, proposed annual rent, and required-fee inputs as
+  agency-reviewed proposals. Landlords do not enter room counts, availability,
+  or allocation.
+- New property registration now saves its initial details, amenity selection,
+  and pricing proposals atomically into the existing detail-review workflow.
+  Draft editing and resubmission preserve the same selected amenity IDs and
+  proposals.
+- Added an additive migration for proposal fields and secure save functions;
+  it has not been applied. Agency approval continues applying selected
+  amenities to the property catalogue used by public listings.
 
 ## Validation
 
