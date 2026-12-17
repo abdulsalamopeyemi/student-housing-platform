@@ -50,7 +50,7 @@ Fill in the values needed for your setup in `.env.local`. Keep this file local: 
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase API and storage URL | Required | Public | `https://YOUR-PROJECT.supabase.co` | Test Supabase project settings; set for build and runtime |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public Supabase API key; RLS still applies | Required | Public | `sb_publishable_YOUR_KEY` | Test Supabase API keys; set for build and runtime |
 | `NEXT_PUBLIC_SITE_URL` | Authentication links and payment callback origin | Required | Public | `https://YOUR-TEST-DOMAIN` | Your deployed HTTPS origin; set for build and runtime |
-| `SUPABASE_SECRET_KEY` | Privileged admin, storage and payment RPCs | Required | Server only | `sb_secret_YOUR_KEY` | Test Supabase API keys; deploy as a secret |
+| `SUPABASE_SECRET_KEY` | Signup profile verification, privileged admin, storage and payment RPCs | Required | Server only | `sb_secret_YOUR_KEY` | Use the key for the same Supabase project; deploy as a server secret |
 | `ADMIN_LOGIN_EMAIL` | Agency admin login | Required for admin workflows | Server only | `admin@example.test` | Choose an admin login; deploy as a secret |
 | `ADMIN_LOGIN_PASSWORD` | Admin login and session signing | Required for admin workflows | Server only | `YOUR_STRONG_PASSWORD` | Generate a unique strong password; deploy as a secret |
 | `PAYSTACK_TEST_SECRET_KEY` | Exact-room initialization and verification | Required unless the fallback below contains an `sk_test_` key | Server only | `sk_test_YOUR_KEY` | Paystack test API keys; deploy as a secret |
@@ -69,12 +69,12 @@ Use the intended isolated test Supabase project; missing public settings now fai
 
 After changing environment variables, restart the development server. For hosted deployments, configure them in the hosting provider’s environment settings and redeploy. Never paste secrets into issues, chats, screenshots, or source control.
 
-If Netlify's secret scanner flags `EXACT_ROOM_PAYMENT_MODE`, its `test` value is
-not a credential and can match ordinary text. In Netlify's environment settings,
-append `EXACT_ROOM_PAYMENT_MODE` to the existing comma-separated
-`SECRETS_SCAN_OMIT_KEYS` value for the affected deploy context. Preserve any
-existing entries and continue scanning real credentials; do not disable secret
-scanning. See [Netlify's secret-scanning configuration](https://docs.netlify.com/build/environment-variables/secrets-controller/#configure-secret-scanning).
+Netlify's secret scanner ignores `EXACT_ROOM_PAYMENT_MODE` because its `test`
+value is not a credential and can match ordinary text. The `netlify.toml`
+`SECRETS_SCAN_OMIT_KEYS` setting overrides any list set in Netlify's environment
+settings. If another non-secret value needs an exception, review it and add its
+key to that list without omitting real credentials or disabling secret scanning.
+See [Netlify's secret-scanning configuration](https://docs.netlify.com/build/environment-variables/secrets-controller/#configure-secret-scanning).
 
 ## Supabase setup
 

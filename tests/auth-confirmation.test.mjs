@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mock, test } from "node:test";
 
 const file = (path) => pathToFileURL(resolve(path)).href;
+const emptyBuildActions = `${file("src/app/login/actions.ts")}?empty-build-origin`;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.startsWith("@/")) return nextResolve(file(`src/${specifier.slice(2)}.ts`), context);
     if (specifier === "next/navigation" || specifier === "next/headers") return nextResolve(`${specifier}.js`, context);
     return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === emptyBuildActions) {
+      const source = readFileSync("src/app/login/actions.ts", "utf8")
+        .replaceAll("process.env.NEXT_PUBLIC_SITE_URL", '""');
+      return { format: "module", source: stripTypeScriptTypes(source), shortCircuit: true };
+    }
+    return nextLoad(url, context);
   },
 });
 
@@ -19,8 +28,9 @@ let signupCalls = [];
 let currentAccount = { user: null, profile: null };
 let restCalls = [];
 let restResult = [];
+let restFails = false;
 let sessionClears = 0;
-let signupResult = { session: null, user: null, error: null };
+let signupResult = { session: null, user: { id: "new-user" }, error: null };
 let verifierStores = 0;
 let resendCalls = [];
 
@@ -47,11 +57,12 @@ mock.module(file("src/lib/supabase/auth-server.ts"), {
 });
 mock.module(file("src/lib/supabase/authenticated-rest.ts"), {
   namedExports: {
-    supabaseAuthenticatedRest: async (...args) => { restCalls.push(args); return restResult; },
+    supabaseAuthenticatedRest: async (...args) => { restCalls.push(args); if (restFails) throw new Error("private SQL path"); return restResult; },
   },
 });
 
 const { login, signup, resendConfirmation } = await import("../src/app/login/actions.ts");
+const { signup: signupWithEmptyBuildOrigin } = await import(emptyBuildActions);
 const { createLandlordProfile } = await import("../src/app/provider/onboarding/actions.ts");
 const { confirmationDestination, safeNextPath } = await import("../src/lib/supabase/auth-shared.ts");
 
@@ -79,9 +90,12 @@ test("production signup requires an explicitly configured non-local HTTPS origin
   const previousSite = process.env.NEXT_PUBLIC_SITE_URL;
   process.env.NODE_ENV = "production";
   try {
-    for (const site of ["", "https://localhost:3000"]) {
-      process.env.NEXT_PUBLIC_SITE_URL = site;
-      await assert.rejects(signup(signupForm()), /REDIRECT:\/signup\?/);
+    for (const site of [undefined, "", "  ", "not a URL", "http://app.example.test", "https://localhost:3000", "https://sub.localhost", "https://127.0.0.1", "https://[::1]", "https://0.0.0.0"]) {
+      if (site === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+      else process.env.NEXT_PUBLIC_SITE_URL = site;
+      for (const role of ["student", "provider"]) {
+        await assert.rejects(signup(signupForm(role)), /REDIRECT:\/signup\?/);
+      }
     }
     assert.equal(signupCalls.length, 0);
   } finally {
@@ -93,7 +107,9 @@ test("production signup requires an explicitly configured non-local HTTPS origin
 
 test("signup uses the configured callback and sends new students and landlords to check email", async () => {
   settings = { mailer_autoconfirm: false }; signupCalls = []; sessionClears = 0; verifierStores = 0;
+  const previousNodeEnv = process.env.NODE_ENV;
   const previousSite = process.env.NEXT_PUBLIC_SITE_URL;
+  process.env.NODE_ENV = "production";
   process.env.NEXT_PUBLIC_SITE_URL = "https://app.example.test";
   try {
     for (const role of ["student", "provider"]) {
@@ -114,6 +130,28 @@ test("signup uses the configured callback and sends new students and landlords t
     assert.equal(studentCallback.searchParams.get("next"), "/account");
     assert.match(landlordCallback.searchParams.get("next"), /^\/provider\/onboarding/);
   } finally {
+    process.env.NODE_ENV = previousNodeEnv;
+    if (previousSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+    else process.env.NEXT_PUBLIC_SITE_URL = previousSite;
+  }
+});
+
+test("signup uses the runtime origin when the build inlined an empty origin", async () => {
+  settings = { mailer_autoconfirm: false }; signupCalls = [];
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousSite = process.env.NEXT_PUBLIC_SITE_URL;
+  process.env.NODE_ENV = "production";
+  process.env.NEXT_PUBLIC_SITE_URL = "https://app.example.test";
+  try {
+    for (const role of ["student", "provider"]) {
+      await assert.rejects(signupWithEmptyBuildOrigin(signupForm(role)), /REDIRECT:\/auth\/check-email\?/);
+    }
+    assert.deepEqual(signupCalls.map((call) => call[3]), ["student", "provider"]);
+    for (const call of signupCalls) {
+      assert.equal(new URL(call[4]).origin, "https://app.example.test");
+    }
+  } finally {
+    process.env.NODE_ENV = previousNodeEnv;
     if (previousSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
     else process.env.NEXT_PUBLIC_SITE_URL = previousSite;
   }
@@ -163,7 +201,7 @@ test("failed signup preserves the existing session and verifier", async () => {
     assert.equal(sessionClears, 0);
     assert.equal(verifierStores, 0);
   } finally {
-    signupResult = { session: null, user: null, error: null };
+    signupResult = { session: null, user: { id: "new-user" }, error: null };
     if (previousSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
     else process.env.NEXT_PUBLIC_SITE_URL = previousSite;
   }
@@ -199,11 +237,28 @@ test("a student without landlord signup intent cannot create a landlord profile 
   assert.equal(restCalls.length, 0);
 });
 
+test("landlord onboarding hides database errors", async () => {
+  currentAccount = { user: { id: "landlord", user_metadata: { account_type: "provider" } }, profile: { id: "landlord", role: "student" } };
+  restFails = true;
+  const form = new FormData(); form.set("displayName", "Landlord");
+  try {
+    await assert.rejects(createLandlordProfile(form), (error) => /could\+not\+complete/.test(error.message) && !/private|SQL/.test(error.message));
+  } finally { restFails = false; }
+});
+
+test("sign-in rejects a missing profile without exposing database details", async () => {
+  currentAccount = { user: { id: "student" }, profile: null };
+  const form = new FormData(); form.set("email", "student@example.com"); form.set("password", "password123");
+  sessionClears = 0;
+  await assert.rejects(login(form), /REDIRECT:\/login\?error=/);
+  assert.equal(sessionClears, 1);
+});
+
 test("successful sign-in goes to the dashboard when next points back to sign-in", async () => {
   const form = new FormData();
   form.set("email", "student@example.com");
   form.set("password", "password123");
-  currentAccount = { user: { id: "student" }, profile: { role: "student" } };
+  currentAccount = { user: { id: "student" }, profile: { id: "student", role: "student" } };
   try {
     for (const next of ["/login?message=Welcome", "/login/", "/admin/sign-in", "/signup"]) {
       form.set("next", next);
