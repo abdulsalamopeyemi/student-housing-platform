@@ -164,7 +164,7 @@ async function PropertyDetailsContent({
                         <ProposedRoomRanges initialRanges={roomRanges.ranges} />
                       ) : (
                         <p className="text-xs text-[var(--portal-muted)]">
-                          Suggested room ranges are unavailable until the database update is installed. You can still submit your room count.
+                          Suggested room ranges are temporarily unavailable. You can still submit your room count.
                         </p>
                       )}
                     </div>
@@ -217,7 +217,7 @@ async function PropertyDetailsContent({
 
                   <label>
                     <span className="mb-1.5 block text-sm font-semibold text-[var(--portal-ink)]">
-                      Property description
+                      Property description (optional)
                     </span>
                     <textarea
                       name="description"
@@ -227,7 +227,7 @@ async function PropertyDetailsContent({
                       className="w-full resize-y rounded-xl border border-[var(--portal-line)] bg-white px-3.5 py-3 text-sm leading-6 text-[var(--portal-ink)] outline-none focus:border-[var(--portal-navy)] focus:ring-2 focus:ring-[var(--portal-blue-soft)]"
                     />
                     <span className="mt-1 block text-xs text-[var(--portal-muted)]">
-                      Describe the property and shared spaces. Maximum 4,000 characters.
+                      Add this now or leave it blank. Maximum 4,000 characters.
                     </span>
                   </label>
 
@@ -463,7 +463,7 @@ async function PropertyDetailsContent({
                   [
                     "Landlord-reported total physical rooms",
                     latest.reported_physical_room_count === undefined
-                      ? "Unavailable until the room-count database update is configured"
+                      ? "Room count temporarily unavailable"
                       : latest.reported_physical_room_count === null
                       ? "Not provided"
                       : `${latest.reported_physical_room_count.toLocaleString("en-NG")} (reported for agency review)`,
@@ -523,7 +523,7 @@ async function PropertyDetailsContent({
                       <summary className="cursor-pointer text-sm font-semibold text-[var(--portal-navy)]">Check or edit saved details and amenities</summary>
                       {proposalFields}
                     </details>
-                    <p className="text-sm leading-6 text-[var(--portal-muted)]">This sends your details and photos for review. Once they are approved, return to the property to send the listing for publication review.</p>
+                    <p className="text-sm leading-6 text-[var(--portal-muted)]">Send your details and photos once. The agency will review them, verify your account, and publish the listing when it is ready. You can check progress on your property page.</p>
                   </div>
                 ) },
               ]} actions={draftActions} />
@@ -547,8 +547,7 @@ async function PropertyDetailsContent({
               role="status"
               className="border-t border-[var(--portal-line)] pt-4 text-sm leading-6 text-[var(--portal-muted)]"
             >
-              Detailed review history is not available until the landlord review
-              history database function is configured.
+              Detailed review history is temporarily unavailable. Please try again later.
             </p>
           ) : reviewHistoryResult.events.length > 0 ? (
             <section className="border-t border-[var(--portal-line)] pt-5">

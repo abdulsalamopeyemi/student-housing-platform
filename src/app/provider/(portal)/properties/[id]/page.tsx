@@ -135,7 +135,7 @@ async function PropertyDetailContent({
         detailsResult.status === "unavailable"
           ? "Property details unavailable"
           : !detailsResult.roomCountAvailable
-            ? "Unavailable until the room-count database update is configured"
+            ? "Room count temporarily unavailable"
             : latestDetails?.reported_physical_room_count == null
               ? "Not provided"
               : `${latestDetails.reported_physical_room_count.toLocaleString("en-NG")} (for agency review)`,
@@ -273,24 +273,24 @@ async function PropertyDetailContent({
         <section id="listing-feedback" className="scroll-mt-6 rounded-lg border border-[var(--portal-line)] bg-[var(--portal-amber-soft)] p-4 text-sm">
           <h2 className="font-semibold text-[var(--portal-navy)]">Listing feedback</h2>
           <p className="mt-1 whitespace-pre-line text-[var(--portal-ink)]">{propertyReviewFeedback?.notes?.trim() || "The listing was returned. Contact De Crown Agency for the review notes."}</p>
-          {listingBlocker ? <Link className="mt-2 inline-flex font-semibold underline" href={propertyHref + (listingBlocker === "description" ? "/edit" : latestDetails ? "/details#property-photos" : "/images")}>
-            {listingBlocker === "description" ? "Add the required description" : "Review the photo requirement"}
+          {listingBlocker ? <Link className="mt-2 inline-flex font-semibold underline" href={propertyHref + (latestDetails ? "/details#property-photos" : "/images")}>
+            Review the photo requirement
           </Link> : null}
         </section>
       ) : null}
-      <nav aria-label="Manage this property" className="flex flex-wrap gap-2">
+      <nav aria-label="Manage this property" className="inline-flex flex-wrap gap-1.5 rounded-2xl border border-[var(--portal-line)] bg-white p-1.5">
         {[
           { href: "#property-information", label: "Information" },
           { href: propertyHref + "/details", label: "Details and photos" },
           { href: "#property-rooms", label: "Rooms and rent" },
           { href: "#property-activity", label: "Activity" },
-        ].map(({ href, label }) => <Link key={href} href={href} className="inline-flex min-h-10 items-center rounded-lg border border-[var(--portal-line)] bg-white px-3 text-sm font-semibold text-[var(--portal-navy)] hover:bg-[var(--portal-paper)]">{label}</Link>)}
+        ].map(({ href, label }) => <Link key={href} href={href} className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-xs font-semibold text-[var(--portal-navy)] transition hover:bg-[var(--portal-paper)]">{label}</Link>)}
       </nav>
 
-      <section id="property-information" className="scroll-mt-6 border-y border-[var(--portal-line)] py-5">
+      <section id="property-information" className="scroll-mt-6 rounded-2xl border border-[var(--portal-line)] bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-3 border-b border-[var(--portal-line)] pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--portal-orange)]">
+            <p className="font-mono text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-[var(--orange-ink)]">
               For agency review
             </p>
             <h2 className="mt-1 font-serif text-xl font-semibold text-[var(--portal-navy)]">
@@ -300,20 +300,21 @@ async function PropertyDetailContent({
               Changes to property information require agency approval.
             </p>
           </div>
-          <Link
-            href={`/provider/properties/${encodeURIComponent(property.id)}/details`}
-            className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--portal-navy)] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[var(--portal-blue)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--portal-navy)]"
-          >
-            {latestDetails?.status === "pending_review" ? "View submitted details" : "Open details and photos"}
-          </Link>
-          {canSubmit ? <Link href={propertyHref + "/edit"} className="inline-flex min-h-10 items-center rounded-lg border border-[var(--portal-line)] px-3 text-sm font-semibold text-[var(--portal-navy)]">Edit name and location</Link> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/provider/properties/${encodeURIComponent(property.id)}/details`}
+              className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[var(--portal-navy)] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[var(--portal-blue)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--portal-navy)]"
+            >
+              {latestDetails?.status === "pending_review" ? "View submitted details" : "Open details and photos"}
+            </Link>
+            {canSubmit ? <Link href={propertyHref + "/edit"} className="inline-flex min-h-10 items-center rounded-xl border border-[var(--portal-line)] bg-[var(--portal-paper)] px-3.5 text-xs font-semibold text-[var(--portal-navy)] transition hover:border-[var(--portal-line-strong)]">Edit name and location</Link> : null}
+          </div>
         </div>
         <div className="pt-4">
         {detailsResult.status === "unavailable" ? (
           <p role="status" className="text-sm leading-6 text-[var(--portal-amber)]">
-            Property detail submissions are not available: the required
-            database migration has not been applied or the schema cache has
-            not refreshed. Contact De Crown Agency.
+            Property detail submissions are temporarily unavailable. Please
+            try again later or contact De Crown Agency.
           </p>
         ) : latestDetails && detailsStatus ? (
           <div className="space-y-3">
@@ -369,8 +370,8 @@ async function PropertyDetailContent({
         </div>
       </section>
 
-      <div className="grid items-start gap-6 md:grid-cols-[minmax(150px,0.42fr)_minmax(0,1fr)]">
-        <div className="relative aspect-[4/3] overflow-hidden bg-[var(--portal-sand)]">
+      <div className="grid items-start gap-6 rounded-2xl border border-[var(--portal-line)] bg-white p-5 sm:p-6 md:grid-cols-[minmax(180px,0.45fr)_minmax(0,1fr)]">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-[var(--portal-sand)]">
           {cover ? (
             <Image
               src={propertyImagePublicUrl(cover.storage_path)}
