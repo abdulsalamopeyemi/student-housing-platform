@@ -23,6 +23,7 @@ const mocks = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "@/lib/admin/rest") return { url: "data:text/javascript,"+encodeURIComponent(mocks["@/lib/supabase/secret-rest"].replace("function supabaseSecretRest","function adminRest")), shortCircuit:true };
     if (specifier in mocks) {
       return { url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`, shortCircuit: true };
     }
@@ -54,7 +55,7 @@ async function retryPhotoPublication(response) {
   globalThis.photoPublicationTest = { response, copies: [], requests: [] };
   const form = new FormData();
   form.set("submissionId", "submission");
-  form.set("decision", "retry_photos");
+  form.set("decision", "publish_listing");
   form.set("detailStatus", "approved");
   form.set("detailOffset", "25");
   const redirect = await reviewPropertyDetails(form).catch((error) => error.message);

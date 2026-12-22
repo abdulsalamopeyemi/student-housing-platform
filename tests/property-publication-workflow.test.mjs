@@ -12,7 +12,7 @@ const mocks = {
   "next/link": `import {createElement} from "${reactUrl}"; export default function Link({href,children,...props}) { return createElement("a",{href,...props},children); }`,
   "@/lib/data/admin": "export async function requireAdmin() { if (!globalThis.workflow.admin) throw new Error('ADMIN_REQUIRED'); } export async function getListingDetailStatuses(ids) { const result = globalThis.workflow.detailsResult; return result.status === 'available' ? new Map(ids.map(id => [id, result.submissions[0] ?? null])) : new Map(); }",
   "@/lib/admin/admin-session": "export async function getAdminSession() { return {email:'admin@example.test'}; }",
-  "@/lib/data/landlord-auth": "export async function requireLandlord() { return {provider:{id:'owner'}}; }",
+  "@/lib/data/landlord-auth": "export async function requireLandlord() { return {provider:{id:'owner'},profile:{phone:globalThis.workflow.noPhone?null:'+2348012345678'}}; }",
   "@/lib/data/property-details": "export async function getLatestPropertyDetailsStatuses() { return globalThis.workflow.detailsResult; }",
   "@/lib/property-images": "export const PROPERTY_DETAIL_STAGING_BUCKET='staging'; export const PROPERTY_IMAGE_BUCKET='images';",
   "@/lib/supabase/secret-rest": `
@@ -30,12 +30,14 @@ const mocks = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "@/lib/admin/rest") return { url: "data:text/javascript,"+encodeURIComponent(mocks["@/lib/supabase/secret-rest"].replace("function supabaseSecretRest","function adminRest")), shortCircuit:true };
     if (specifier in mocks) {
       return { url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`, shortCircuit: true };
     }
     if (specifier === "@/lib/supabase/storage-object-not-found") {
       return { url: new URL("../src/lib/supabase/storage-object-not-found.ts", import.meta.url).href, shortCircuit: true };
     }
+    if (specifier === "@/lib/provider/contact") return {url:new URL("../src/lib/provider/contact.ts",import.meta.url).href,shortCircuit:true};
     if (specifier === "@/lib/provider/listing-progress") {
       return { url: new URL("../src/lib/provider/listing-progress.ts", import.meta.url).href, shortCircuit: true };
     }
@@ -386,7 +388,7 @@ test("verification in a property review uses the submission's landlord and retur
   await assert.rejects(verifyProviderForSubmission(form({ submissionId })), /ADMIN_REQUIRED/);
 });
 
-test("one explicit decision verifies the submission landlord and then approves and publishes", async () => {
+test("provider verification and details approval leave publication for a separate decision", async () => {
   const state = setup();
   const secret = state.secret;
   state.secret = async (path, options) => path.includes("select=provider_id,status")
@@ -397,7 +399,8 @@ test("one explicit decision verifies the submission landlord and then approves a
   assert.equal(JSON.parse(state.calls[0].body).p_target_id, "owner");
   assert.equal(state.calls[1].path, "rpc/review_property_details");
   assert.equal(JSON.parse(state.calls[1].body).p_decision, "approved");
-  assert.equal(state.calls.at(-1).path, "rpc/publish_property_with_rooms");
+  assert.equal(state.calls.at(-1).path, "rpc/review_property_details");
+  assert.equal(state.copies.length,0);
 });
 
 test("combined approval reports when verification succeeds but property review fails", async () => {
@@ -445,7 +448,7 @@ test("an uncertain review response directs the admin to check the outcome before
   }
 });
 
-test("details rejection never publishes; approval publishes only after photo processing", async () => {
+test("review leaves photos staged until a separate explicit publication", async () => {
   let state = setup();
   await redirected(reviewPropertyDetails(form({ submissionId: "submission", decision: "rejected", notes: "Needs corrections" })));
   assert.deepEqual(state.calls.map((call) => call.path), ["rpc/review_property_details"]);
@@ -455,11 +458,16 @@ test("details rejection never publishes; approval publishes only after photo pro
   state = setup();
   await assert.rejects(reviewPropertyDetails(form({ submissionId: "submission", decision: "approved" })), (error) => {
     const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
-    assert.match(url.searchParams.get("message"), /approved and published/i);
+    assert.match(url.searchParams.get("message"), /details approved/i);
+    assert.equal(url.searchParams.get("detailStatus"),"approved");
+    assert.equal(url.searchParams.get("record"),"submission");
     return true;
   });
 
   assert.equal(state.calls[0].path, "rpc/review_property_details");
+  assert.equal(state.calls.length,1);
+  assert.equal(state.copies.length,0);
+  await redirected(reviewPropertyDetails(form({submissionId:"submission", decision:"publish_listing"})));
   assert.match(state.calls[1].path, /status=eq\.approved/);
   assert.equal(state.copies.length, 1);
   assert.equal(state.calls[2].path, "rpc/finish_property_detail_photo_publication");
@@ -479,7 +487,7 @@ test("publication failure remains visible and permits retrying an approved submi
   console.error = () => {};
   try {
     await assert.rejects(reviewPropertyDetails(form({
-      submissionId: "submission", decision: "approved",
+      submissionId: "submission", decision: "publish_listing",
       reviewPropertyId: "11111111-1111-4111-8111-111111111111",
     })), (error) => {
       const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
@@ -493,7 +501,7 @@ test("publication failure remains visible and permits retrying an approved submi
 
 test("publication sends the reviewer-confirmed room capacity and rejects invalid values", async () => {
   let state = setup();
-  await redirected(reviewPropertyDetails(form({ submissionId: "submission", decision: "approved", roomCapacity: "2" })));
+  await redirected(reviewPropertyDetails(form({ submissionId: "submission", decision: "publish_listing", roomCapacity: "2" })));
   const publication = state.calls.find((call) => call.path === "rpc/publish_property_with_rooms");
   assert.equal(JSON.parse(publication.body).p_capacity, 2);
   state = setup();
@@ -537,7 +545,7 @@ test("explains a missing photo when publication is blocked", async () => {
   console.error = () => {};
   try {
     await assert.rejects(reviewPropertyDetails(form({
-      submissionId: "submission", decision: "retry_photos",
+      submissionId: "submission", decision: "publish_listing",
     })), (error) => {
       const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
       assert.match(url.searchParams.get("error"), /needs a photo/i);
@@ -557,7 +565,7 @@ test("identifies the old description rule instead of returning a generic publica
     };
     const old = console.error; console.error = () => {};
     try {
-      await assert.rejects(reviewPropertyDetails(form({ submissionId: "submission", decision: "retry_photos" })), (error) => {
+      await assert.rejects(reviewPropertyDetails(form({ submissionId: "submission", decision: "publish_listing" })), (error) => {
         const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
         assert.match(url.searchParams.get("error"), /outdated description requirement/i);
         return true;
@@ -579,7 +587,7 @@ test("approved listings explain when landlord verification or room setup is need
     };
     const originalError = console.error; console.error = () => {};
     try {
-      await assert.rejects(reviewPropertyDetails(form({ submissionId: "submission", decision: "retry_photos" })), (error) => {
+      await assert.rejects(reviewPropertyDetails(form({ submissionId: "submission", decision: "publish_listing" })), (error) => {
         const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
         assert.match(url.searchParams.get("error"), expected);
         return true;
@@ -601,7 +609,7 @@ test("missing publication migration is reported explicitly", async () => {
   console.error = () => {};
   try {
     await assert.rejects(reviewPropertyDetails(form({
-      submissionId: "submission", decision: "approved",
+      submissionId: "submission", decision: "publish_listing",
     })), (error) => {
       const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
       assert.match(url.searchParams.get("error"), /publication is temporarily unavailable/i);
@@ -613,7 +621,7 @@ test("missing publication migration is reported explicitly", async () => {
 test("retry publishes an already approved submission without reviewing it twice", async () => {
   const state = setup();
   await assert.rejects(reviewPropertyDetails(form({
-    submissionId: "submission", decision: "retry_photos",
+    submissionId: "submission", decision: "publish_listing",
   })), (error) => {
     const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
     assert.match(url.searchParams.get("message"), /approved and published/i);
@@ -645,7 +653,7 @@ test("failed photo publication returns to the approved submission for retry", as
   console.error = () => {};
   try {
     await assert.rejects(reviewPropertyDetails(form({
-      submissionId: "submission", decision: "approved",
+      submissionId: "submission", decision: "publish_listing",
       detailStatus: "pending_review", detailOffset: "25", reviewPropertyId: propertyId,
     })), (error) => {
       const url = new URL(error.message.replace("REDIRECT:", ""), "https://example.test");
@@ -659,4 +667,12 @@ test("failed photo publication returns to the approved submission for retry", as
   } finally {
     console.error = originalError;
   }
+});
+
+test("a forged listing submission cannot supply its own phone", async () => {
+  globalThis.workflow.noPhone = true;
+  try {
+    const result = await submitPropertyForReview({}, form({propertyId:"property",phone:"+2348012345678"}));
+    assert.match(result.error,/phone number/);
+  } finally { globalThis.workflow.noPhone = false; }
 });

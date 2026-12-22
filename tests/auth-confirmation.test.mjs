@@ -34,6 +34,7 @@ let signupResult = { session: null, user: { id: "new-user" }, error: null };
 let verifierStores = 0;
 let resendCalls = [];
 
+mock.module(file("src/lib/admin/audit.ts"), {namedExports:{accountEvent:async()=>{},observe:async()=>true}});
 mock.module("next/navigation.js", {
   namedExports: { redirect: (url) => { throw new Error(`REDIRECT:${url}`); } },
 });
@@ -54,6 +55,9 @@ mock.module(file("src/lib/supabase/auth-server.ts"), {
     storeSignupVerifier: async () => { verifierStores += 1; },
     updateCurrentUserPassword: async () => ({ error: null }),
   },
+});
+mock.module(file("src/lib/supabase/secret-rest.ts"), {
+  namedExports: { supabaseSecretRest: async (...args) => { restCalls.push(args); return "provider"; } },
 });
 mock.module(file("src/lib/supabase/authenticated-rest.ts"), {
   namedExports: {
@@ -265,10 +269,14 @@ test("a confirmed landlord can create the provider profile that promotes their r
   restCalls = []; restResult = [];
   const form = new FormData();
   form.set("displayName", "Test Landlord");
+  await assert.rejects(createLandlordProfile(form), /valid.*phone/);
+  assert.equal(restCalls.length, 0);
+  form.set("phone","0801 234 5678");
   await assert.rejects(createLandlordProfile(form), /REDIRECT:\/list-property/);
   assert.equal(restCalls.length, 2);
   assert.equal(restCalls[1][1].method, "POST");
-  assert.equal(JSON.parse(restCalls[1][1].body).profile_id, "landlord");
+  assert.equal(restCalls[1][0], "rpc/save_landlord_contact");
+  assert.deepEqual(JSON.parse(restCalls[1][1].body), {p_user:"landlord",p_phone:"+2348012345678",p_onboard:true,p_name:"Test Landlord"});
 });
 
 test("a student without landlord signup intent cannot create a landlord profile through onboarding", async () => {
@@ -281,7 +289,7 @@ test("a student without landlord signup intent cannot create a landlord profile 
 test("landlord onboarding hides database errors", async () => {
   currentAccount = { user: { id: "landlord", user_metadata: { account_type: "provider" } }, profile: { id: "landlord", role: "student" } };
   restFails = true;
-  const form = new FormData(); form.set("displayName", "Landlord");
+  const form = new FormData(); form.set("displayName", "Landlord"); form.set("phone", "+2348012345678");
   try {
     await assert.rejects(createLandlordProfile(form), (error) => /could\+not\+complete/.test(error.message) && !/private|SQL/.test(error.message));
   } finally { restFails = false; }

@@ -226,7 +226,10 @@ test("identifies the signed webhook environment without trusting the payload", a
   });
 });
 
-test("verifies timestamped Paystack-Signature headers with the mode-specific signing secret", () => {
+test("verifies timestamped Paystack-Signature headers with the mode-specific signing secret", (t) => {
+  // Keep the +/-301s boundary stable even if the test crosses a second.
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
   const names = [
     "PAYSTACK_TEST_WEBHOOK_SIGNING_SECRET",
     "PAYSTACK_LIVE_WEBHOOK_SIGNING_SECRET",
@@ -274,4 +277,15 @@ test("verifies timestamped Paystack-Signature headers with the mode-specific sig
       else process.env[name] = previous[name];
     }
   }
+});
+
+test("sends approved split in kobo and rejects invalid overrides", async () => {
+  await withFetch({status:true,data:{authorization_url:"https://checkout.paystack.com/test123",reference:input.reference}}, async calls=>{
+    const split={subaccount:"ACCT_Example",transaction_charge:12000,bearer:"subaccount"};
+    await initializeExactRoomTestPayment({...input,split});
+    const data=JSON.parse(calls[0][1].body);
+    for(const [key,value] of Object.entries(split)) assert.equal(data[key],value);
+    await assert.rejects(initializeExactRoomTestPayment({...input,split:{...split,transaction_charge:input.amountKobo}}),/Invalid checkout split/);
+    assert.equal(calls.length,1);
+  });
 });

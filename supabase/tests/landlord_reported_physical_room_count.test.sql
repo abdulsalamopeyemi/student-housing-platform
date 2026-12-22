@@ -21,6 +21,8 @@ values (
   now()
 );
 
+update public.profiles set phone='+2348012345678',listing_phone_validated=true
+where id='20000000-0000-4000-8000-000000000077';
 insert into public.providers (
   id,
   profile_id,
@@ -116,6 +118,13 @@ select lives_ok(
       select property_id from landlord_physical_room_count_test
     )$$,
   'a submission with a positive reported physical-room count can enter review'
+);
+
+select ok(
+  not has_table_privilege('authenticated', 'public.room_allocations', 'insert')
+  and not has_table_privilege('authenticated', 'public.room_occupancy_slots', 'update')
+  and not has_table_privilege('authenticated', 'public.exact_room_payment_obligations', 'update'),
+  'a landlord reporting rooms cannot allocate slots or change booking obligations'
 );
 
 select * from finish();

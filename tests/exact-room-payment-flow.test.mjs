@@ -21,6 +21,7 @@ mock.module(file("src/lib/payments/paystack.ts"), {
     verifyExactRoomPayment: (...args) => gateway.verify(...args),
   },
 });
+mock.module(file("src/lib/admin/rest.ts"), { namedExports: { adminRest: async (...args) => (await import("../src/lib/supabase/secret-rest.ts")).supabaseSecretRest(...args) } });
 mock.module(file("src/lib/supabase/secret-rest.ts"), {
   namedExports: { supabaseSecretRest: (...args) => request(...args) },
 });
@@ -35,11 +36,11 @@ test("initializes from the persisted server amount and saves the URL before redi
   const calls = [];
   request = async (path, options) => {
     calls.push(path);
-    if (path === "rpc/begin_exact_room_checkout") {
+    if (path === "rpc/begin_room_checkout_with_terms") {
       const input = JSON.parse(options.body);
       assert.equal(input.p_student_id, "student");
       assert.match(input.p_reference, /^dccr_[a-f0-9]{32}$/);
-      return { should_initialize: true, reference, amount_kobo: 100075, currency: "NGN" };
+      return { should_initialize: true, split:{subaccount:"ACCT_Test",transaction_charge:5000,bearer:"account"},reference, amount_kobo: 100075, currency: "NGN" };
     }
     assert.match(path, /^exact_room_checkouts\?/);
     assert.equal(JSON.parse(options.body).initialization_status, "ready");
@@ -47,6 +48,7 @@ test("initializes from the persisted server amount and saves the URL before redi
   };
   gateway = { initialize: async (input, mode) => {
     assert.equal(input.amountKobo, 100075);
+    assert.deepEqual(input.split,{subaccount:"ACCT_Test",transaction_charge:5000,bearer:"account"});
     assert.equal(input.reference, reference);
     assert.equal(mode, "test");
     return { authorizationUrl: "https://checkout.paystack.com/example" };
@@ -100,6 +102,7 @@ test("pending transactions never allocate and failed allocation stays reconcilab
   assert.deepEqual(calls, ["rpc/record_exact_room_checkout_verification"]);
   gateway.verify = async () => ({ transactionId: 99, status: "success" });
   assert.equal((await verifyAndAllocateExactRoom(reference, { webhookMode: "test" })).status, "allocation_pending");
+  assert.equal(calls.at(-1), "rpc/report_allocation_exception");
 });
 
 test("verification errors mark the payment uncertain without allocating", async () => {
@@ -144,4 +147,28 @@ test("a server-verified terminal failure releases the booking for a new availabi
     "rpc/record_exact_room_checkout_verification",
     { p_reference: reference, p_gateway_status: "failed", p_transaction_id: 99 },
   ]]);
+});
+
+test("a verified reversal opens a review and preserves the booking",async()=>{
+  const calls=[];
+  request=async(path,options)=>{
+    if(path.startsWith("exact_room_checkouts?"))return [stored];
+    calls.push([path,JSON.parse(options.body).p_event]);
+    return true;
+  };
+  gateway={verify:()=>({status:"reversed",transactionId:123})};
+  await verifyAndAllocateExactRoom(reference,{admin:true});
+  assert.deepEqual(calls,[["rpc/record_payment_exception","charge.reversed"]]);
+});
+
+test("new checkout cannot omit split or make landlord pay processor charges",async()=>{
+ for(const split of [undefined,{subaccount:"ACCT_Test",transaction_charge:5000,bearer:"subaccount"}]){
+ request=async()=>({should_initialize:true,reference,amount_kobo:100075,currency:"NGN",split});
+ gateway={initialize:()=>assert.fail("invalid checkout reached gateway")};
+ await assert.rejects(beginExactRoomCheckout("booking","quote","student","a@example.test"),/invalid/);
+ }
+});
+test("verified cancellation replay never reallocates a released room",async()=>{
+ request=async path=>{assert.match(path,/^exact_room_checkouts/);return [{...stored,verified_at:"2026-12-20",room_reservations:{...stored.room_reservations,status:"cancelled"}}]};
+ assert.equal((await verifyAndAllocateExactRoom(reference,{webhookMode:"test"})).status,"cancelled");
 });
